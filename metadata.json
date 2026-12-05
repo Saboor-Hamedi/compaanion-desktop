@@ -1,0 +1,6 @@
+{
+  "name": "Companion",
+  "description": "Cross-platform AI reading and knowledge desktop & web platform built with TypeScript, React, Tailwind CSS, Tauri 2.0 (Windows, macOS, Linux), and Supabase.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

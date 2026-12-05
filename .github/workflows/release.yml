@@ -1,0 +1,276 @@
+name: Release Companion Desktop
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish (e.g. v1.0.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  create-release:
+    name: Prepare Draft Release
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.resolve_tag.outputs.tag }}
+      version: ${{ steps.resolve_tag.outputs.version }}
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Resolve Release Tag
+        id: resolve_tag
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            TAG="${GITHUB_REF#refs/tags/}"
+          fi
+          VERSION="${TAG#v}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Create or Reset Draft GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.resolve_tag.outputs.tag }}"
+          VERSION="${{ steps.resolve_tag.outputs.version }}"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "$TAG" --draft=true --repo "$GITHUB_REPOSITORY" || true
+          else
+            gh release create "$TAG" \
+              --repo "$GITHUB_REPOSITORY" \
+              --draft \
+              --title "Companion v${VERSION}" \
+              --generate-notes
+          fi
+
+  build-installers:
+    name: Build Installer & ZIP (${{ matrix.platform }})
+    needs: create-release
+    runs-on: ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-latest
+            args: ''
+          - platform: macos-latest
+            args: '--target universal-apple-darwin'
+          - platform: ubuntu-latest
+            args: ''
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - name: Cargo Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: 'src-tauri -> target'
+
+      - name: Install Linux Tauri 2.0 Dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf zip
+
+      - name: Install Node Dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Run Automated Tests & Typecheck
+        run: |
+          npm run typecheck
+          npm test
+          cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Build Tauri 2.0 Installers
+        env:
+          APPLE_SIGNING_IDENTITY: '-'
+          VITE_API_BASE_URL: ${{ secrets.VITE_API_BASE_URL || '' }}
+        run: npx tauri build ${{ matrix.args }}
+
+      - name: Package Windows Portable ZIP
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "src-tauri/target/zip-out" | Out-Null
+          $exe = Get-ChildItem -Path "src-tauri/target/release" -Filter "*.exe" -File | Where-Object { $_.Name -notlike "*setup*" } | Select-Object -First 1
+          if ($exe) {
+            Compress-Archive -Path $exe.FullName -DestinationPath "src-tauri/target/zip-out/Companion-windows-x64-portable.zip" -Force
+          }
+
+      - name: Build macOS Guided Installer (.pkg) & Universal ZIP (M1 to Latest & Intel)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.create-release.outputs.version }}"
+          APP_BUNDLE="$(find src-tauri/target -type d -path "*/release/bundle/macos/*.app" | head -n 1)"
+          if [ -n "$APP_BUNDLE" ]; then
+            mkdir -p src-tauri/target/pkg-out src-tauri/target/zip-out
+            pkgbuild \
+              --component "$APP_BUNDLE" \
+              --install-location /Applications \
+              --identifier "com.companion.desktop" \
+              --version "$VERSION" \
+              "src-tauri/target/pkg-out/Companion-component.pkg"
+            productbuild \
+              --package "src-tauri/target/pkg-out/Companion-component.pkg" \
+              "src-tauri/target/pkg-out/Companion_${VERSION}_universal.pkg"
+            rm -f "src-tauri/target/pkg-out/Companion-component.pkg"
+
+            ditto -c -k --sequesterRsrc --keepParent "$APP_BUNDLE" "src-tauri/target/zip-out/Companion-macos-universal.zip"
+          fi
+
+      - name: Package Linux Portable ZIP
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p src-tauri/target/zip-out
+          APPIMAGE="$(find src-tauri/target -type f -path "*/release/bundle/appimage/*.AppImage" | head -n 1)"
+          if [ -n "$APPIMAGE" ]; then
+            zip -j "src-tauri/target/zip-out/Companion-linux-amd64.zip" "$APPIMAGE"
+          fi
+
+      - name: Upload Installers & ZIP Archives to Draft Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ needs.create-release.outputs.tag }}"
+          find src-tauri/target -type f \( \
+            -path "*/release/bundle/nsis/*.exe" -o \
+            -path "*/release/bundle/msi/*.msi" -o \
+            -path "*/release/bundle/dmg/*.dmg" -o \
+            -path "*/pkg-out/*.pkg" -o \
+            -path "*/zip-out/*.zip" -o \
+            -path "*/release/bundle/appimage/*.AppImage" -o \
+            -path "*/release/bundle/deb/*.deb" \
+          \) -print -exec gh release upload "$TAG" {} --clobber --repo "$GITHUB_REPOSITORY" \;
+
+  finalize-release:
+    name: Generate Checksums, latest.json & Publish
+    needs: [create-release, build-installers]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Publish Stable Aliases, SHA256SUMS.txt, and latest.json
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GH_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${{ needs.create-release.outputs.tag }}"
+          VERSION="${{ needs.create-release.outputs.version }}"
+          REPO="$GITHUB_REPOSITORY"
+          PUB_DATE="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+
+          mkdir -p release_assets
+          gh release download "$TAG" --repo "$REPO" --dir release_assets --clobber || true
+
+          # Publish version-independent direct installer filenames
+          for f in release_assets/*_universal.pkg; do
+            [ -f "$f" ] && cp "$f" release_assets/Companion-macos-universal.pkg && gh release upload "$TAG" release_assets/Companion-macos-universal.pkg --repo "$REPO" --clobber && break
+          done
+          for f in release_assets/*_universal.dmg; do
+            [ -f "$f" ] && cp "$f" release_assets/Companion-macos-universal.dmg && gh release upload "$TAG" release_assets/Companion-macos-universal.dmg --repo "$REPO" --clobber && break
+          done
+          for f in release_assets/*_x64-setup.exe; do
+            [ -f "$f" ] && cp "$f" release_assets/Companion-windows-x64-setup.exe && gh release upload "$TAG" release_assets/Companion-windows-x64-setup.exe --repo "$REPO" --clobber && break
+          done
+          for f in release_assets/*_amd64.AppImage; do
+            [ -f "$f" ] && cp "$f" release_assets/Companion-linux-amd64.AppImage && gh release upload "$TAG" release_assets/Companion-linux-amd64.AppImage --repo "$REPO" --clobber && break
+          done
+          for f in release_assets/*_amd64.deb; do
+            [ -f "$f" ] && cp "$f" release_assets/Companion-linux-amd64.deb && gh release upload "$TAG" release_assets/Companion-linux-amd64.deb --repo "$REPO" --clobber && break
+          done
+
+          if [ -n "$(ls -A release_assets 2>/dev/null)" ]; then
+            (
+              cd release_assets
+              sha256sum * > SHA256SUMS.txt
+            )
+            gh release upload "$TAG" release_assets/SHA256SUMS.txt --repo "$REPO" --clobber
+          fi
+
+          python3 - "$TAG" "$VERSION" "$REPO" "$PUB_DATE" <<'PY'
+          import hashlib, json, os, sys
+
+          tag, version, repo, pub_date = sys.argv[1:5]
+          base_url = f"https://github.com/{repo}/releases/download/{tag}"
+          assets_dir = "release_assets"
+          files = sorted(os.listdir(assets_dir)) if os.path.isdir(assets_dir) else []
+
+          def sha256_file(filename):
+              h = hashlib.sha256()
+              with open(os.path.join(assets_dir, filename), "rb") as fh:
+                  for chunk in iter(lambda: fh.read(65536), b""):
+                      h.update(chunk)
+              return h.hexdigest()
+
+          def pick(pred):
+              for f in files:
+                  if pred(f.lower()):
+                      return {"url": f"{base_url}/{f}", "sha256": sha256_file(f)}
+              return None
+
+          win = pick(lambda n: n.endswith("-setup.exe") or n.endswith(".msi") or n.endswith(".exe"))
+          # Prefer guided .pkg installer on macOS (Next -> Next -> Install), falling back to .dmg
+          mac_pkg = pick(lambda n: "universal" in n and n.endswith(".pkg")) or pick(lambda n: n.endswith(".pkg"))
+          mac_dmg = pick(lambda n: "universal" in n and n.endswith(".dmg"))
+          mac_univ = mac_pkg or mac_dmg
+          mac_arm = mac_pkg or pick(lambda n: ("aarch64" in n or "arm64" in n) and n.endswith(".dmg")) or mac_univ
+          mac_x64 = mac_pkg or pick(lambda n: ("x64" in n or "x86_64" in n) and n.endswith(".dmg")) or mac_univ
+          linux = pick(lambda n: n.endswith(".deb") or n.endswith(".appimage"))
+
+          platforms = {}
+          if win:
+              platforms["windows-x86_64"] = win
+              platforms["windows-x64"] = win
+          if mac_univ:
+              platforms["darwin-universal"] = mac_univ
+          if mac_arm:
+              platforms["darwin-aarch64"] = mac_arm
+          if mac_x64:
+              platforms["darwin-x86_64"] = mac_x64
+              platforms["darwin-x64"] = mac_x64
+          if linux:
+              platforms["linux-x86_64"] = linux
+              platforms["linux-amd64"] = linux
+
+          payload = {
+              "version": version,
+              "notes": f"Companion {tag} — Universal macOS (M1 to latest & Intel), Windows, and Linux installers and ZIP archives.",
+              "pub_date": pub_date,
+              "platforms": platforms,
+          }
+          with open("latest.json", "w", encoding="utf-8") as out:
+              json.dump(payload, out, indent=2)
+          PY
+
+          gh release upload "$TAG" latest.json --repo "$REPO" --clobber
+          gh release edit "$TAG" --repo "$REPO" --draft=false --latest

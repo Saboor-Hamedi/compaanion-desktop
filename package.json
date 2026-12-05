@@ -1,0 +1,72 @@
+{
+  "name": "companion-desktop",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Companion — Cross-platform AI reading and knowledge desktop application (Windows, macOS, Linux).",
+  "author": "Saboor Hamedi",
+  "homepage": "https://github.com/Saboor-Hamedi/companion-desktop",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Saboor-Hamedi/companion-desktop.git"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "dev:server": "tsx server.ts",
+    "dev:renderer": "vite --port 3000 --strictPort",
+    "start": "tsx server.ts",
+    "build": "vite build",
+    "build:renderer": "vite build",
+    "preview": "vite preview --port 3000 --strictPort",
+    "tauri": "tauri",
+    "tauri:dev": "tauri dev",
+    "tauri:build": "tauri build",
+    "dev:tauri": "tauri dev",
+    "build:tauri": "tauri build",
+    "build:win": "tauri build",
+    "build:mac": "tauri build --target universal-apple-darwin",
+    "build:linux": "tauri build",
+    "make:icons": "tauri icon src-tauri/icons/icon.png",
+    "typecheck": "tsc --noEmit",
+    "lint": "tsc --noEmit",
+    "test": "tsx --test tests/companion.test.ts",
+    "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",
+    "test:all": "npm run typecheck && npm run test && npm run test:rust",
+    "cargo:check": "cargo check --manifest-path src-tauri/Cargo.toml",
+    "cargo:clean": "cargo clean --manifest-path src-tauri/Cargo.toml",
+    "clean": "node scripts/clean.mjs",
+    "publish": "node scripts/publish.mjs"
+  },
+  "dependencies": {
+    "@google/genai": "^3.7.0",
+    "@supabase/supabase-js": "^2.120.0",
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-opener": "^2.7.3",
+    "@tauri-apps/plugin-os": "^2.4.0",
+    "bcryptjs": "^3.0.3",
+    "dotenv": "^17.2.3",
+    "express": "^4.21.2",
+    "lucide-react": "^0.546.0",
+    "motion": "^12.23.24",
+    "react": "^19.0.1",
+    "react-dom": "^19.0.1"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.3",
+    "@tauri-apps/cli": "^2.13.0",
+    "@types/bcryptjs": "^2.4.6",
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.14.0",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.1.1",
+    "autoprefixer": "^10.4.21",
+    "tailwindcss": "^4.3.3",
+    "tsx": "^4.21.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.0"
+  }
+}

@@ -1,0 +1,118 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-serif: "Fraunces", Georgia, "Times New Roman", serif;
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root,
+[data-theme="paper"] {
+  --bg-canvas: #F7F6F2;
+  --bg-surface: #FFFFFF;
+  --bg-muted: #EFECE6;
+  --text-primary: #141413;
+  --text-secondary: #686660;
+  --text-inverse: #FFFFFF;
+  --border-hairline: #E4E2DC;
+  --accent-brand: #C83E37;
+  --accent-brand-hover: #AD322C;
+  --accent-ink: #141413;
+  --paypal-blue: #003087;
+  --paypal-blue-hover: #002366;
+  --status-success: #047857;
+  --status-error: #DC2626;
+  --reader-scale: 1;
+}
+
+[data-theme="warm"] {
+  --bg-canvas: #F3EEE4;
+  --bg-surface: #FCF9F2;
+  --bg-muted: #EAE3D5;
+  --text-primary: #221D18;
+  --text-secondary: #786E62;
+  --text-inverse: #FCF9F2;
+  --border-hairline: #E0D6C4;
+  --accent-brand: #B83B32;
+  --accent-brand-hover: #9B2E26;
+  --accent-ink: #221D18;
+  --paypal-blue: #003087;
+  --paypal-blue-hover: #002366;
+  --status-success: #047857;
+  --status-error: #B91C1C;
+}
+
+[data-theme="night"],
+.dark {
+  --bg-canvas: #0C0E12;
+  --bg-surface: #14171F;
+  --bg-muted: #1D222D;
+  --text-primary: #F2F4F7;
+  --text-secondary: #98A0AE;
+  --text-inverse: #0C0E12;
+  --border-hairline: #252B39;
+  --accent-brand: #F06A6A;
+  --accent-brand-hover: #E05555;
+  --accent-ink: #F2F4F7;
+  --paypal-blue: #0070BA;
+  --paypal-blue-hover: #005A96;
+  --status-success: #10B981;
+  --status-error: #F87171;
+}
+
+html {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  scroll-behavior: smooth;
+}
+
+body {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  margin: 0;
+  min-height: 100vh;
+  transition: background-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    color 180ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.dark body {
+  letter-spacing: 0.008em;
+}
+
+.reader-prose {
+  font-size: calc(1.0625rem * var(--reader-scale, 1));
+  line-height: 1.8;
+}
+
+.reader-prose > p:first-of-type::first-letter {
+  font-family: var(--font-serif);
+  float: left;
+  font-size: 3.4em;
+  line-height: 0.85;
+  padding-right: 0.14em;
+  padding-top: 0.08em;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.text-balance {
+  text-wrap: balance;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
