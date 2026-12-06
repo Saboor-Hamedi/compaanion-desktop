@@ -23,7 +23,7 @@ interface DesktopTitleBarProps {
  *   centered title, and the Update button right on the titlebar when ready.
  * - Windows & Linux: Unified frameless titlebar with drag region, Update button directly on
  *   the titlebar when ready, and crisp Minimize / Maximize / Close controls on the right.
- * - Web browsers: Renders nothing so the 3-zone Top Bar stays completely clean.
+ * - Web browsers: Renders nothing; navigation lives in the fixed BottomBar.
  */
 export function DesktopTitleBar({
   platform,

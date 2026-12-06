@@ -5,11 +5,25 @@ interface MarkdownContentProps {
   content: string;
   enableDropCap?: boolean;
   onTagClick?: (tag: string) => void;
+  /** Opens an in-app post (e.g. tutor citations) instead of a new tab. */
+  onPostClick?: (postId: string) => void;
+}
+
+/** Extracts a post id from any `/post/<id>` link (absolute or relative). */
+function getPostIdFromHref(href: string): string | null {
+  try {
+    const url = new URL(href, window.location.origin);
+    const match = url.pathname.match(/^\/post\/([A-Za-z0-9-]+)\/?$/);
+    return match ? match[1] : null;
+  } catch {
+    return null;
+  }
 }
 
 function renderInline(
   text: string,
-  onTagClick?: (tag: string) => void
+  onTagClick?: (tag: string) => void,
+  onPostClick?: (postId: string) => void
 ): React.ReactNode[] {
   const tokenRegex =
     /(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`|\[[^\]]+\]\([^)]+\)|#[a-zA-Z0-9_]{2,32})/g;
@@ -44,6 +58,24 @@ function renderInline(
     const linkMatch = part.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
     if (linkMatch) {
       const [, label, href] = linkMatch;
+
+      // Tutor citations like [Title](https://.../post/<id>) open in-app
+      // (web, desktop, and mobile) rather than in a new browser tab.
+      const postId = getPostIdFromHref(href);
+      if (postId && onPostClick) {
+        return (
+          <button
+            key={idx}
+            type="button"
+            onClick={() => onPostClick(postId)}
+            className="cursor-pointer text-left font-medium underline decoration-1 underline-offset-4 transition-opacity hover:opacity-75"
+            style={{ color: 'var(--accent-brand)' }}
+          >
+            {label}
+          </button>
+        );
+      }
+
       if (isSafeHttpUrl(href)) {
         return (
           <a
@@ -81,8 +113,10 @@ export function MarkdownContent({
   content,
   enableDropCap = false,
   onTagClick,
+  onPostClick,
 }: MarkdownContentProps) {
   const blocks = content.replace(/\r\n/g, '\n').split(/\n{2,}/);
+  const inline = (text: string) => renderInline(text, onTagClick, onPostClick);
 
   return (
     <div className={enableDropCap ? 'reader-prose space-y-6' : 'space-y-4 text-[15px] leading-relaxed'}>
@@ -114,7 +148,7 @@ export function MarkdownContent({
               className="pt-2 font-serif text-xl font-semibold tracking-tight text-balance"
               style={{ color: 'var(--text-primary)' }}
             >
-              {renderInline(block.slice(4), onTagClick)}
+              {inline(block.slice(4))}
             </h3>
           );
         }
@@ -126,7 +160,7 @@ export function MarkdownContent({
               className="pt-3 font-serif text-2xl font-semibold tracking-tight text-balance"
               style={{ color: 'var(--text-primary)' }}
             >
-              {renderInline(block.slice(3), onTagClick)}
+              {inline(block.slice(3))}
             </h2>
           );
         }
@@ -138,7 +172,7 @@ export function MarkdownContent({
               className="pt-3 font-serif text-3xl font-semibold tracking-tight text-balance"
               style={{ color: 'var(--text-primary)' }}
             >
-              {renderInline(block.slice(2), onTagClick)}
+              {inline(block.slice(2))}
             </h1>
           );
         }
@@ -157,7 +191,7 @@ export function MarkdownContent({
                 color: 'var(--text-primary)',
               }}
             >
-              {renderInline(quoteText, onTagClick)}
+              {inline(quoteText)}
             </blockquote>
           );
         }
@@ -168,7 +202,7 @@ export function MarkdownContent({
           return (
             <ul key={idx} className="list-disc space-y-2 pl-5" style={{ color: 'var(--text-primary)' }}>
               {lines.map((line, lIdx) => (
-                <li key={lIdx}>{renderInline(line.trim().replace(/^[-*•]\s+/, ''), onTagClick)}</li>
+                <li key={lIdx}>{inline(line.trim().replace(/^[-*•]\s+/, ''))}</li>
               ))}
             </ul>
           );
@@ -183,7 +217,7 @@ export function MarkdownContent({
               style={{ color: 'var(--text-primary)' }}
             >
               {lines.map((line, lIdx) => (
-                <li key={lIdx}>{renderInline(line.trim().replace(/^\d+\.\s+/, ''), onTagClick)}</li>
+                <li key={lIdx}>{inline(line.trim().replace(/^\d+\.\s+/, ''))}</li>
               ))}
             </ol>
           );
@@ -191,7 +225,7 @@ export function MarkdownContent({
 
         return (
           <p key={idx} style={{ color: 'var(--text-primary)' }}>
-            {renderInline(lines.join(' '), onTagClick)}
+            {inline(lines.join(' '))}
           </p>
         );
       })}

@@ -13,10 +13,20 @@ const REPO_URL = `https://github.com/${REPO_SLUG}.git`;
 const NPM_BIN = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 
 function run(cmd, args, options = {}) {
-  return execFileSync(cmd, args, {
+  // Windows: npm.cmd cannot be spawned without a shell (spawn EINVAL).
+  // Build a single command string with args quoted when they contain
+  // spaces/quotes (also avoids Node 26's DEP0190 args+shell warning).
+  const useShell = process.platform === 'win32' && /\.(cmd|bat)$/i.test(cmd);
+  const command = useShell
+    ? [cmd, ...args]
+        .map((part) => (/[\s"]/.test(part) ? `"${String(part).replace(/"/g, '\\"')}"` : part))
+        .join(' ')
+    : cmd;
+  return execFileSync(command, useShell ? undefined : args, {
     cwd: rootDir,
     encoding: 'utf8',
     stdio: options.capture ? ['pipe', 'pipe', 'pipe'] : 'inherit',
+    shell: useShell,
     ...options,
   });
 }

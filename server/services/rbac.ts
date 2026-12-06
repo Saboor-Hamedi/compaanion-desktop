@@ -9,6 +9,7 @@ export type Permission =
   | 'posts:delete'
   | 'posts:like'
   | 'posts:purchase'
+  | 'ai:chat'
   | 'ai:generate'
   | 'users:read'
   | 'users:manage'
@@ -23,11 +24,15 @@ export const ROLE_PERMISSIONS: Record<UserRole, ReadonlySet<Permission>> = {
     'posts:delete',
     'posts:like',
     'posts:purchase',
+    // AI is an administrator-only capability (tutor + drafting).
+    'ai:chat',
     'ai:generate',
     'users:read',
     'users:manage',
     'analytics:read',
   ]),
+  // Managers own editorial CRUD only. They have NO AI access and cannot
+  // manage users or read analytics — that is reserved for admins.
   manager: new Set<Permission>([
     'posts:read',
     'posts:view_private',
@@ -36,7 +41,6 @@ export const ROLE_PERMISSIONS: Record<UserRole, ReadonlySet<Permission>> = {
     'posts:delete',
     'posts:like',
     'posts:purchase',
-    'ai:generate',
   ]),
   reader: new Set<Permission>([
     'posts:read',

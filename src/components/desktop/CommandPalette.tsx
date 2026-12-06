@@ -10,7 +10,7 @@ import {
   User,
   X,
 } from 'lucide-react';
-import type { NavRoute } from '../layout/TopBar.tsx';
+import type { NavRoute } from '../layout/BottomBar.tsx';
 import type { Post, ReadingTheme } from '../../types/index.ts';
 
 interface CommandItem {
@@ -28,6 +28,7 @@ interface CommandPaletteProps {
   modifierKey: '⌘' | 'Ctrl';
   posts: Post[];
   isSignedIn: boolean;
+  isAdmin: boolean;
   canCreatePost: boolean;
   currentTheme: ReadingTheme;
   onClose: () => void;
@@ -42,6 +43,7 @@ export function CommandPalette({
   modifierKey,
   posts,
   isSignedIn,
+  isAdmin,
   canCreatePost,
   currentTheme,
   onClose,
@@ -147,7 +149,10 @@ export function CommandPalette({
       onSelect: () => onOpenPost(post),
     }));
 
-    const all = [...navItems, ...actionItems, ...articleItems];
+    // AI Tutor is admin-only.
+    const visibleNavItems = navItems.filter((item) => item.id !== 'nav-ai' || isAdmin);
+
+    const all = [...visibleNavItems, ...actionItems, ...articleItems];
     const q = query.trim().toLowerCase();
     if (!q) return all.slice(0, 12);
 
@@ -160,6 +165,7 @@ export function CommandPalette({
   }, [
     canCreatePost,
     currentTheme,
+    isAdmin,
     isSignedIn,
     modifierKey,
     onCycleTheme,

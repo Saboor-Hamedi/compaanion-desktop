@@ -228,7 +228,7 @@ export function AiTutorView({ onOpenPostById }: AiTutorViewProps) {
                   </p>
                 ) : (
                   <>
-                    <MarkdownContent content={turn.answer} />
+                    <MarkdownContent content={turn.answer} onPostClick={onOpenPostById} />
 
                     <div className="mt-4 flex items-center justify-end">
                       <button

@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { CommandPalette } from './components/desktop/CommandPalette.tsx';
 import { DesktopTitleBar } from './components/desktop/DesktopTitleBar.tsx';
 import { UpdatePromptModal } from './components/desktop/UpdatePromptModal.tsx';
-import { TopBar, type NavRoute } from './components/layout/TopBar.tsx';
+import { BottomBar, type NavRoute } from './components/layout/BottomBar.tsx';
 import { PayPalCheckoutModal } from './components/payments/PayPalCheckoutModal.tsx';
 import { PostCreatorModal } from './components/posts/PostCreatorModal.tsx';
 import { PostDetailView } from './components/posts/PostDetailView.tsx';
@@ -31,7 +31,7 @@ import {
 } from './services/desktop.ts';
 import type { Post, ReadingTheme } from './types/index.ts';
 import { loadBookmarkedPostIds, toggleBookmarkPostId } from './utils/posts.ts';
-import { canManagePosts } from './utils/roles.ts';
+import { canManagePosts, isAdmin } from './utils/roles.ts';
 
 const THEME_CYCLE: ReadingTheme[] = ['paper', 'warm', 'night'];
 
@@ -208,8 +208,11 @@ function CompanionShell() {
     }
   }, [notify]);
 
+  // Logout must close privileged surfaces: settings and the admin-only AI
+  // Tutor both fall back to the feed when the session ends.
   useEffect(() => {
-    if (!user && route === 'settings') {
+    if (!user && (route === 'settings' || route === 'ai')) {
+      setSelectedPost(null);
       setRoute('feed');
     }
   }, [route, user]);
@@ -219,6 +222,13 @@ function CompanionShell() {
       if (nextRoute === 'settings' && !user) {
         setSelectedPost(null);
         setRoute('auth');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+      // AI Tutor is admin-only — silently redirect everyone else.
+      if (nextRoute === 'ai' && !isAdmin(user)) {
+        setSelectedPost(null);
+        setRoute('feed');
         window.scrollTo({ top: 0, behavior: 'smooth' });
         return;
       }
@@ -365,7 +375,7 @@ function CompanionShell() {
 
   const handleToggleLike = async (post: Post) => {
     if (!user) {
-      notify('Sign in required', 'Sign in to like articles and save your reading activity.', 'info', true);
+      // Silent redirect to sign-in — no notification on the login flow.
       setRoute('auth');
       setSelectedPost(null);
       return;
@@ -438,15 +448,6 @@ function CompanionShell() {
         onOpenUpdatePrompt={() => setUpdatePromptVisible(true)}
       />
 
-      <TopBar
-        activeRoute={route}
-        onNavigate={navigate}
-        onOpenComposer={() => {
-          setEditingPost(null);
-          setComposerOpen(true);
-        }}
-      />
-
       <main className="flex-1">
         {route === 'feed' && selectedPost ? (
           <PostDetailView
@@ -490,7 +491,7 @@ function CompanionShell() {
           />
         ) : route === 'lessons' ? (
           <LessonsView />
-        ) : route === 'ai' ? (
+        ) : route === 'ai' && isAdmin(user) ? (
           <AiTutorView onOpenPostById={openPostById} />
         ) : route === 'profile' ? (
           <ProfileView
@@ -535,9 +536,11 @@ function CompanionShell() {
             <button type="button" onClick={() => navigate('lessons')} className="cursor-pointer hover:underline">
               Lessons
             </button>
-            <button type="button" onClick={() => navigate('ai')} className="cursor-pointer hover:underline">
-              AI Tutor
-            </button>
+            {isAdmin(user) && (
+              <button type="button" onClick={() => navigate('ai')} className="cursor-pointer hover:underline">
+                AI Tutor
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setCommandPaletteOpen(true)}
@@ -555,11 +558,24 @@ function CompanionShell() {
         </div>
       </footer>
 
+      {/* Space so the fixed bottom bar never covers the footer at page end */}
+      <div aria-hidden="true" className="h-20 shrink-0" />
+
+      <BottomBar
+        activeRoute={route}
+        onNavigate={navigate}
+        onOpenComposer={() => {
+          setEditingPost(null);
+          setComposerOpen(true);
+        }}
+      />
+
       <CommandPalette
         open={commandPaletteOpen}
         modifierKey={desktopEnv.modifierKey}
         posts={posts}
         isSignedIn={Boolean(user)}
+        isAdmin={isAdmin(user)}
         canCreatePost={canManagePosts(user)}
         currentTheme={mode}
         onClose={() => setCommandPaletteOpen(false)}

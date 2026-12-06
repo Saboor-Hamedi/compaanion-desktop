@@ -65,8 +65,9 @@ export function useSupabaseEdgeFunctions(): boolean {
   return process.env.USE_SUPABASE_EDGE_FUNCTIONS !== 'false';
 }
 
-export function isGeminiConfigured(): boolean {
-  return Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim().length > 0);
+/** Companion AI is DeepSeek-only (Supabase Edge Function). */
+export function isAiConfigured(): boolean {
+  return isSupabaseConfigured() && useSupabaseEdgeFunctions();
 }
 
 export function getAppBaseUrl(reqHost?: string, protocol = 'https'): string {

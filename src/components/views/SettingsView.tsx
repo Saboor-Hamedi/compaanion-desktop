@@ -262,8 +262,8 @@ export function SettingsView({
     try {
       await api.deleteAccount();
       setDeleteModalOpen(false);
+      // Silent logout — no notification on the logout flow.
       logout();
-      notify('Account deleted', 'Your profile and personal data were removed.', 'info', true);
     } catch (err) {
       notify(
         'Could not delete account',
@@ -1322,16 +1322,18 @@ export function SettingsView({
                         : 'Preview Sandbox Checkout'}
                     </dd>
                   </div>
-                  <div className="flex items-center justify-between py-3">
-                    <dt style={{ color: 'var(--text-secondary)' }}>AI Tutor &amp; Post Writer</dt>
-                    <dd className="font-mono text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
-                      {systemStatus?.aiProvider?.startsWith('supabase-edge:')
-                        ? `Supabase Edge (${systemStatus.aiProvider.replace('supabase-edge:', '')})`
-                        : systemStatus?.aiConfigured
-                        ? 'Connected (Server-side)'
-                        : 'Awaiting configuration'}
-                    </dd>
-                  </div>
+                  {userIsAdmin && (
+                    <div className="flex items-center justify-between py-3">
+                      <dt style={{ color: 'var(--text-secondary)' }}>AI Tutor &amp; Post Writer (Admin)</dt>
+                      <dd className="font-mono text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
+                        {systemStatus?.aiProvider?.startsWith('supabase-edge:')
+                          ? `DeepSeek Edge (${systemStatus.aiProvider.replace('supabase-edge:', '')})`
+                          : systemStatus?.aiConfigured
+                          ? 'Connected (DeepSeek)'
+                          : 'Awaiting configuration'}
+                      </dd>
+                    </div>
+                  )}
                 </dl>
               </section>
 

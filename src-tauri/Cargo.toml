@@ -7,17 +7,24 @@ homepage = "https://github.com/Saboor-Hamedi/companion-desktop"
 repository = "https://github.com/Saboor-Hamedi/companion-desktop"
 license = "Apache-2.0"
 edition = "2021"
-rust-version = "1.77.2"
+rust-version = "1.90"
 
 [lib]
 name = "companion_desktop_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+# Desktop-only: `rlib` is all the binary needs. The stock Tauri template also
+# lists "staticlib" and "cdylib" for mobile targets, but on Windows GNU the
+# cdylib link fails with `export ordinal too large: 111513` (the PE export
+# table is capped at 65535), which blocked `cargo run` / `tauri dev`.
+crate-type = ["rlib"]
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+# Capped below 2.8: tauri 2.13+ / tauri-build 2.8+ require rustc 1.92,
+# but this project builds with rustc 1.91.1. Loosen after upgrading rustc.
+tauri-build = { version = "~2.7.6", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["macos-private-api"] }
+# Capped below 2.13 for the same rustc 1.91.1 reason as tauri-build above.
+tauri = { version = "~2.12.7", features = ["macos-private-api"] }
 tauri-plugin-opener = "2"
 tauri-plugin-os = "2"
 serde = { version = "1", features = ["derive"] }

@@ -1,6 +1,12 @@
 import { Router } from 'express';
 import { repository } from '../db/repository.ts';
-import { generateArticleDraft, runAiTutorChat } from '../services/ai.ts';
+import {
+  generateArticleDraft,
+  getPublicBaseUrl,
+  planRetrieval,
+  runAiTutorChat,
+  type RagPostContext,
+} from '../services/ai.ts';
 import { requirePermission } from '../services/rbac.ts';
 import { requireAuth } from '../services/session.ts';
 import type { AIMode } from '../../src/types/index.ts';
@@ -9,7 +15,9 @@ export const aiRouter = Router();
 
 const VALID_MODES: AIMode[] = ['ask', 'summarize', 'explain', 'quiz'];
 
-aiRouter.post('/chat', async (req, res) => {
+// AI Tutor is administrator-only, enforced on the server (the UI hiding is
+// not a security boundary). Managers and readers receive 403.
+aiRouter.post('/chat', requireAuth, requirePermission('ai:chat'), async (req, res) => {
   try {
     const message = String(req.body?.message || '').trim();
     const requestedMode = String(req.body?.mode || 'ask').toLowerCase() as AIMode;
@@ -32,10 +40,46 @@ aiRouter.post('/chat', async (req, res) => {
       return;
     }
 
-    const [aiResult, recResult] = await Promise.all([
-      runAiTutorChat({ message, mode, history }),
-      repository.recommendPosts(message, 3).catch(() => ({ posts: [], intent: 'none' })),
-    ]);
+    // 1) Cheap planning step: the agent writes a short search query (cached).
+    // 2) Retrieval: query the archive with it — skipping the lookup entirely
+    //    for purely conversational asks. Both failures are non-fatal.
+    const plan = await planRetrieval(message).catch(() => ({
+      query: message,
+      needsArchive: true,
+      cached: false,
+    }));
+
+    const recResult = plan.needsArchive
+      ? await repository
+          .recommendPosts(plan.query || message, 5)
+          .catch(() => ({ posts: [], intent: 'none' }))
+      : { posts: [], intent: 'general' };
+
+    // Token accountability: shows the query the agent wrote, whether the plan
+    // came from cache (0 tokens), and how many posts were injected as context.
+    console.log(
+      `[ai] plan=${plan.cached ? 'cache' : 'model'} query="${plan.query}" archive=${
+        plan.needsArchive ? 'yes' : 'no'
+      } posts=${recResult.posts.length}`,
+    );
+
+    const baseUrl = getPublicBaseUrl();
+    const ragContext: RagPostContext[] = recResult.posts.map((p) => ({
+      id: p.id,
+      title: p.title,
+      category: p.category,
+      price: p.price,
+      tags: [],
+      snippet: p.snippet,
+      url: `${baseUrl}/post/${p.id}`,
+    }));
+
+    const aiResult = await runAiTutorChat({
+      message,
+      mode,
+      history,
+      posts: ragContext,
+    });
 
     res.json({
       answer: aiResult.answer,
@@ -70,7 +114,7 @@ aiRouter.post('/generate', requireAuth, requirePermission('ai:generate'), async 
   }
 });
 
-aiRouter.get('/recommend', async (req, res) => {
+aiRouter.get('/recommend', requireAuth, requirePermission('ai:chat'), async (req, res) => {
   try {
     const q = typeof req.query.q === 'string' ? req.query.q : '';
     const limit = typeof req.query.limit === 'string' ? parseInt(req.query.limit, 10) : 4;

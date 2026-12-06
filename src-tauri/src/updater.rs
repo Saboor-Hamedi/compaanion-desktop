@@ -242,7 +242,7 @@ fn download_installer_silently(
     Ok((final_path, safe_name))
 }
 
-fn check_and_download_sync(app: &AppHandle, silent_background: bool) -> UpdateCheckResult {
+fn check_and_download_sync(app: &AppHandle) -> UpdateCheckResult {
     let current_version = env!("CARGO_PKG_VERSION").to_string();
 
     if let Some(pending) = read_valid_pending_update() {
@@ -389,7 +389,7 @@ pub fn start_background_updater(app: AppHandle) {
         // Brief startup delay so first paint is never delayed
         std::thread::sleep(Duration::from_secs(5));
         loop {
-            let result = check_and_download_sync(&app, true);
+            let result = check_and_download_sync(&app);
             if result.status == "ready" {
                 break;
             }
@@ -406,7 +406,7 @@ pub fn get_pending_update() -> Option<PendingUpdate> {
 
 #[tauri::command]
 pub async fn check_for_updates(app: AppHandle) -> Result<UpdateCheckResult, String> {
-    tauri::async_runtime::spawn_blocking(move || check_and_download_sync(&app, false))
+    tauri::async_runtime::spawn_blocking(move || check_and_download_sync(&app))
         .await
         .map_err(|e| format!("Update check interrupted: {e}"))
 }

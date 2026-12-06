@@ -9,6 +9,7 @@ import {
   stripMarkdownExcerpt,
 } from '../src/utils/format.ts';
 import { canManagePosts, isAdmin, isManager, normalizeRole } from '../src/utils/roles.ts';
+import { hasPermission } from '../server/services/rbac.ts';
 import {
   attachYouTubeFallback,
   extractYouTubeId,
@@ -58,6 +59,33 @@ describe('Role-Based Access Control Helpers', () => {
     assert.equal(canManagePosts({ role: 'manager' }), true);
     assert.equal(canManagePosts({ role: 'reader' }), false);
     assert.equal(canManagePosts(null), false);
+  });
+
+  it('gives managers editorial CRUD but never AI, users, or analytics', () => {
+    assert.equal(hasPermission('manager', 'posts:create'), true);
+    assert.equal(hasPermission('manager', 'posts:update'), true);
+    assert.equal(hasPermission('manager', 'posts:delete'), true);
+    assert.equal(hasPermission('manager', 'ai:chat'), false);
+    assert.equal(hasPermission('manager', 'ai:generate'), false);
+    assert.equal(hasPermission('manager', 'users:manage'), false);
+    assert.equal(hasPermission('manager', 'analytics:read'), false);
+  });
+
+  it('gives admins the full permission set including AI and user management', () => {
+    for (const permission of [
+      'posts:create',
+      'posts:update',
+      'posts:delete',
+      'ai:chat',
+      'ai:generate',
+      'users:read',
+      'users:manage',
+      'analytics:read',
+    ] as const) {
+      assert.equal(hasPermission('admin', permission), true, `admin should have ${permission}`);
+    }
+    assert.equal(hasPermission('reader', 'ai:chat'), false);
+    assert.equal(hasPermission('reader', 'posts:create'), false);
   });
 });
 

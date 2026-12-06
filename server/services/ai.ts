@@ -1,37 +1,26 @@
-import { GoogleGenAI, Type } from '@google/genai';
 import {
   getCompanionAiEdgeFunctionName,
-  isGeminiConfigured,
   isSupabaseConfigured,
   useSupabaseEdgeFunctions,
 } from '../config/env.ts';
 import { invokeSupabaseEdgeFunction } from '../db/supabase.ts';
 import type { AIMode } from '../../src/types/index.ts';
 
-function getGeminiClient(): GoogleGenAI {
-  if (!isGeminiConfigured()) {
-    throw new Error(
-      'AI service is not configured yet. Configure Supabase Edge Function or GEMINI_API_KEY in Settings > Secrets.'
-    );
-  }
-  return new GoogleGenAI({
-    apiKey: process.env.GEMINI_API_KEY,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
-}
+/**
+ * Companion AI is powered exclusively by the user's DeepSeek Supabase Edge
+ * Function (`companion-deepseek-ai`). There is no Gemini provider and no
+ * template fallback: if the agent is unreachable the request fails loudly so
+ * the UI can surface a real error instead of fake content.
+ */
 
 const MODE_INSTRUCTIONS: Record<AIMode, string> = {
-  ask: 'You are Companion, an erudite, clear, and concise reading & knowledge tutor. Answer thoughtfully in clean Markdown with short headings or bullet points when helpful.',
+  ask: 'Answer clearly and concisely in clean Markdown. Use short headings or bullet points when helpful.',
   summarize:
-    'You are Companion, an editorial synthesizer. Summarize the user text or topic into a crisp thesis followed by 3–5 bullet takeaways and one reflection question.',
+    'Summarize into a crisp thesis, then 3–5 bullet takeaways, then one reflection question.',
   explain:
-    'You are Companion, a master teacher. Explain the concept from first principles using a concrete analogy, a step-by-step breakdown, and a brief real-world application.',
+    'Explain from first principles with a concrete analogy, a step-by-step breakdown, and a brief real-world application.',
   quiz:
-    'You are Companion, an active-recall coach. Create 3 thoughtful multiple-choice or short-answer quiz questions on the user topic, followed by a clearly separated Answer Key with concise explanations.',
+    'Create 3 thoughtful questions (multiple-choice or short-answer) followed by a clearly separated answer key with concise explanations.',
 };
 
 function buildDefaultFollowUps(mode: AIMode): string[] {
@@ -63,184 +52,330 @@ function buildDefaultFollowUps(mode: AIMode): string[] {
   }
 }
 
+export interface RagPostContext {
+  id: string;
+  title: string;
+  category: string;
+  price: number;
+  tags: string[];
+  snippet: string;
+  /** Absolute, clickable link the tutor can cite inline. */
+  url: string;
+}
+
+function getPublicBaseUrl(): string {
+  const configured = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+  if (configured && configured !== 'MY_APP_URL') return configured;
+  return 'http://localhost:3000';
+}
+
+/** Hard caps that keep each turn cheap in tokens. */
+const MAX_CONTEXT_POSTS = 3;
+const MAX_SNIPPET_CHARS = 140;
+const MAX_HISTORY_MESSAGES = 4;
+const MAX_HISTORY_CHARS = 300;
+const MAX_ANSWER_TOKENS = 700;
+
+function truncate(text: string, max: number): string {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  return clean.length <= max ? clean : `${clean.slice(0, max - 1).trimEnd()}…`;
+}
+
+/**
+ * Builds the retrieval context block injected into the prompt so the tutor
+ * answers *grounded in real Companion posts* and cites each one with a
+ * clickable link. Only public catalogue metadata is sent — no user data.
+ * Deliberately compact: top posts only, short excerpts.
+ */
+function buildRagContext(posts: RagPostContext[]): string {
+  const compact = posts.slice(0, MAX_CONTEXT_POSTS);
+  if (compact.length === 0) {
+    return 'No matching Companion posts found. Answer from general knowledge and say the archive has no matching reading; never invent links.';
+  }
+  const lines = compact.map((p, i) => {
+    const priceLabel = p.price > 0 ? `$${p.price.toFixed(2)}` : 'Free';
+    return `${i + 1}. "${p.title}" — ${p.category} (${priceLabel})\n${p.url}\n${truncate(p.snippet, MAX_SNIPPET_CHARS)}`;
+  });
+  return `Archive matches (${compact.length}). Cite at most 2, using these exact URLs:\n\n${lines.join('\n\n')}`;
+}
+
+/** Keeps only the last few short turns so history never balloons the prompt. */
+function compactHistory(
+  history?: Array<{ role: 'user' | 'assistant'; content: string }>,
+): Array<{ role: 'user' | 'assistant'; content: string }> {
+  return (history || [])
+    .filter((m) => m && m.content)
+    .slice(-MAX_HISTORY_MESSAGES)
+    .map((m) => ({ role: m.role, content: truncate(m.content, MAX_HISTORY_CHARS) }));
+}
+
+function buildSystemPrompt(mode: AIMode): string {
+  return [
+    'You are Companion, a precise reading and knowledge tutor.',
+    'Never invent facts, posts, or links.',
+    'Only cite Companion posts supplied in ARCHIVE CONTEXT; if none apply, say so plainly.',
+    'Be concise: lead with the answer, stay under ~180 words unless asked for depth.',
+    'Use clean Markdown.',
+    `Mode: ${mode}. ${MODE_INSTRUCTIONS[mode]}`,
+  ].join(' ');
+}
+
+function buildUserPrompt(params: {
+  message: string;
+  history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+  posts: RagPostContext[];
+}): string {
+  const historyTranscript = compactHistory(params.history)
+    .map((m) => `${m.role === 'user' ? 'Reader' : 'Companion'}: ${m.content}`)
+    .join('\n');
+
+  return [
+    historyTranscript ? `HISTORY:\n${historyTranscript}` : '',
+    `ARCHIVE CONTEXT:\n${buildRagContext(params.posts)}`,
+    `READER REQUEST:\n${truncate(params.message, 1200)}`,
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+}
+
+function ensureDeepSeekConfigured(): void {
+  if (!isSupabaseConfigured() || !useSupabaseEdgeFunctions()) {
+    throw new Error(
+      'Companion AI is not configured. Set the Supabase URL and service-role key in .env so the companion-deepseek-ai Edge Function can be reached.',
+    );
+  }
+}
+
+async function callDeepSeekAgent<T>(
+  fnName: string,
+  payload: Record<string, unknown>,
+): Promise<T> {
+  const { data, error } = await invokeSupabaseEdgeFunction<T>(fnName, payload);
+  if (error) {
+    throw new Error(`DeepSeek agent "${fnName}" failed: ${error}`);
+  }
+  if (!data) {
+    throw new Error(`DeepSeek agent "${fnName}" returned an empty response.`);
+  }
+  return data;
+}
+
+function extractAnswer(data: {
+  answer?: string;
+  reply?: string;
+  content?: string;
+  choices?: Array<{ message?: { content?: string } }>;
+}): string {
+  return String(
+    data.answer || data.reply || data.content || data.choices?.[0]?.message?.content || '',
+  ).trim();
+}
+
+// ---------------- Retrieval planning (token-cheap) ----------------
+
+const PLAN_TTL_MS = 30 * 60 * 1000;
+const PLAN_CACHE_LIMIT = 200;
+const planCache = new Map<string, { query: string; needsArchive: boolean; at: number }>();
+
+const QUERY_STOPWORDS = new Set([
+  'a', 'an', 'the', 'is', 'are', 'was', 'were', 'to', 'of', 'in', 'on', 'at', 'for', 'with',
+  'about', 'by', 'from', 'and', 'or', 'but', 'how', 'what', 'why', 'when', 'where', 'who',
+  'can', 'could', 'would', 'should', 'me', 'my', 'you', 'your', 'we', 'tell', 'show', 'give',
+  'find', 'search', 'please', 'help', 'any', 'some', 'this', 'that', 'these', 'those', 'do',
+  'does', 'did', 'i', 'it', 'be', 'have', 'has', 'want', 'need', 'know', 'explain', 'summarize',
+]);
+
+/** Zero-cost local keyword extraction used as the planner fallback. */
+function localSearchQuery(message: string): string {
+  return Array.from(
+    new Set(
+      message
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+        .split(/\s+/)
+        .filter((w) => w.length >= 2 && !QUERY_STOPWORDS.has(w)),
+    ),
+  )
+    .slice(0, 6)
+    .join(' ');
+}
+
+function parseLooseJson(raw: string): Record<string, unknown> | null {
+  const attempt = (text: string) => {
+    try {
+      const parsed = JSON.parse(text);
+      return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+    } catch {
+      return null;
+    }
+  };
+  return attempt(raw) ?? attempt(raw.match(/\{[\s\S]*\}/)?.[0] ?? '');
+}
+
+export interface RetrievalPlan {
+  /** Short search query the agent wrote for the archive lookup. */
+  query: string;
+  /** False when the question is conversational and needs no archive lookup. */
+  needsArchive: boolean;
+  /** True when served from the in-memory cache (no model call was made). */
+  cached: boolean;
+}
+
+/**
+ * One tiny model call that turns a natural question into a compact search
+ * query + whether the archive is needed at all. Cached per normalized message
+ * so repeat questions cost zero tokens. Falls back to free local keyword
+ * extraction if the agent is unavailable or replies with junk.
+ */
+export async function planRetrieval(message: string): Promise<RetrievalPlan> {
+  const cacheKey = truncate(message, 200).toLowerCase();
+  const cached = planCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < PLAN_TTL_MS) {
+    return { query: cached.query, needsArchive: cached.needsArchive, cached: true };
+  }
+
+  const fallback: RetrievalPlan = {
+    query: localSearchQuery(message),
+    needsArchive: true,
+    cached: false,
+  };
+
+  if (!isSupabaseConfigured() || !useSupabaseEdgeFunctions()) {
+    return fallback;
+  }
+
+  try {
+    const data = await callDeepSeekAgent<{ answer?: string; reply?: string }>(
+      getCompanionAiEdgeFunctionName(),
+      {
+        action: 'chat',
+        mode: 'plan',
+        history: [],
+        maxTokens: 80,
+        message:
+          'Rewrite the reader request as a SHORT keywords-only search query for a post archive ' +
+          '(2-6 words, no quotes, no punctuation). Also decide if an archive lookup is useful. ' +
+          'Reply with JSON only: {"query":"...","needsArchive":true|false}\n\n' +
+          `Reader request: ${truncate(message, 500)}`,
+      },
+    );
+
+    const reply = extractAnswer(data as { answer?: string });
+    const parsed = parseLooseJson(reply);
+    const query =
+      typeof parsed?.query === 'string' && parsed.query.trim()
+        ? truncate(String(parsed.query), 80)
+        : '';
+    const needsArchive =
+      typeof parsed?.needsArchive === 'boolean' ? parsed.needsArchive : true;
+
+    const plan: RetrievalPlan = {
+      query: query || fallback.query,
+      needsArchive,
+      cached: false,
+    };
+
+    if (planCache.size >= PLAN_CACHE_LIMIT) {
+      const oldest = planCache.keys().next().value;
+      if (oldest) planCache.delete(oldest);
+    }
+    planCache.set(cacheKey, { query: plan.query, needsArchive, at: Date.now() });
+    return plan;
+  } catch {
+    return fallback;
+  }
+}
+
 export async function runAiTutorChat(params: {
   message: string;
   mode: AIMode;
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+  posts?: RagPostContext[];
 }): Promise<{ answer: string; followUps: string[] }> {
-  // Prefer user's Companion DeepSeek AI Supabase Edge Function when Supabase is connected
-  if (isSupabaseConfigured() && useSupabaseEdgeFunctions()) {
-    const fnName = getCompanionAiEdgeFunctionName();
-    const { data, error } = await invokeSupabaseEdgeFunction<{
-      answer?: string;
-      reply?: string;
-      content?: string;
-      followUps?: string[];
-      choices?: Array<{ message?: { content?: string } }>;
-    }>(fnName, {
-      action: 'chat',
-      message: params.message,
-      mode: params.mode,
-      history: params.history || [],
-    });
+  ensureDeepSeekConfigured();
+  const fnName = getCompanionAiEdgeFunctionName();
 
-    if (!error && data) {
-      const answer = String(
-        data.answer ||
-          data.reply ||
-          data.content ||
-          data.choices?.[0]?.message?.content ||
-          ''
-      ).trim();
-      if (answer) {
-        const followUps =
-          Array.isArray(data.followUps) && data.followUps.length > 0
-            ? data.followUps.slice(0, 3).map(String)
-            : buildDefaultFollowUps(params.mode);
-        return { answer, followUps };
-      }
-    }
-    if (error && !isGeminiConfigured()) {
-      throw new Error(error);
-    }
-  }
+  const groundedPrompt = buildUserPrompt({
+    message: params.message,
+    history: params.history,
+    posts: params.posts || [],
+  });
 
-  const ai = getGeminiClient();
-  const historyTranscript = (params.history || [])
-    .slice(-6)
-    .map((m) => `${m.role === 'user' ? 'Reader' : 'Companion'}: ${m.content}`)
-    .join('\n\n');
-
-  const prompt = historyTranscript
-    ? `Previous conversation:\n${historyTranscript}\n\nCurrent reader request:\n${params.message}`
-    : params.message;
-
-  const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
-    contents: prompt,
-    config: {
-      systemInstruction: `${MODE_INSTRUCTIONS[params.mode]} Respond in the same language as the reader's prompt. Return clean JSON with an "answer" markdown string and 3 short "followUps" strings.`,
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          answer: {
-            type: Type.STRING,
-            description: 'The helpful Markdown answer to the reader.',
-          },
-          followUps: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
-            description: 'Three brief, clickable follow-up questions the reader might ask next.',
-          },
-        },
-        required: ['answer', 'followUps'],
-      },
+  const data = await callDeepSeekAgent<{
+    answer?: string;
+    reply?: string;
+    content?: string;
+    followUps?: string[];
+    choices?: Array<{ message?: { content?: string } }>;
+  }>(fnName, {
+    action: 'chat',
+    // `message` carries the grounded prompt (context + request) because the
+    // deployed function reads `message`; `prompt`/`context` are also sent for
+    // newer versions that support structured fields.
+    message: groundedPrompt,
+    mode: params.mode,
+    history: compactHistory(params.history),
+    systemPrompt: buildSystemPrompt(params.mode),
+    prompt: groundedPrompt,
+    maxTokens: MAX_ANSWER_TOKENS,
+    context: {
+      posts: (params.posts || []).map((p) => ({
+        id: p.id,
+        title: p.title,
+        category: p.category,
+        url: p.url,
+        snippet: p.snippet,
+      })),
     },
   });
 
-  const rawText = (response.text ?? '').trim();
-  if (!rawText) {
-    throw new Error('The AI tutor returned an empty response. Please try again.');
+  const answer = extractAnswer(data);
+  if (!answer) {
+    throw new Error('The DeepSeek agent returned an empty answer. Please try again.');
   }
 
-  try {
-    const parsed = JSON.parse(rawText) as { answer?: string; followUps?: string[] };
-    const answer = String(parsed.answer || '').trim();
-    if (!answer) {
-      throw new Error('Empty answer payload');
-    }
-    const followUps =
-      Array.isArray(parsed.followUps) && parsed.followUps.length > 0
-        ? parsed.followUps.slice(0, 3).map((s) => String(s).trim()).filter(Boolean)
-        : buildDefaultFollowUps(params.mode);
-    return { answer, followUps };
-  } catch {
-    return {
-      answer: rawText,
-      followUps: buildDefaultFollowUps(params.mode),
-    };
-  }
+  const followUps =
+    Array.isArray(data.followUps) && data.followUps.length > 0
+      ? data.followUps.slice(0, 3).map(String)
+      : buildDefaultFollowUps(params.mode);
+
+  return { answer, followUps };
 }
 
 export async function generateArticleDraft(params: {
   prompt: string;
   tone: string;
 }): Promise<{ title: string; content: string; category: string; tags: string[] }> {
-  if (isSupabaseConfigured() && useSupabaseEdgeFunctions()) {
-    const fnName = getCompanionAiEdgeFunctionName();
-    const { data, error } = await invokeSupabaseEdgeFunction<{
-      title?: string;
-      content?: string;
-      category?: string;
-      tags?: string[];
-    }>(fnName, {
-      action: 'generate',
-      prompt: params.prompt,
-      tone: params.tone,
-    });
-    if (!error && data?.title && data?.content) {
-      return {
-        title: String(data.title).trim(),
-        content: String(data.content).trim(),
-        category: String(data.category || 'Study Notes'),
-        tags: Array.isArray(data.tags) ? data.tags.map(String) : ['#Companion'],
-      };
-    }
-    if (error && !isGeminiConfigured()) {
-      throw new Error(error);
-    }
-  }
+  ensureDeepSeekConfigured();
+  const fnName = getCompanionAiEdgeFunctionName();
 
-  const ai = getGeminiClient();
-  const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
-    contents: `Write an editorial knowledge article based on this brief:\n"${params.prompt}"\n\nDesired tone: ${params.tone}`,
-    config: {
-      systemInstruction:
-        'You are an editorial writer for Companion, an AI reading & knowledge platform. Return structured JSON with a crisp human headline ("title"), rich Markdown body ("content" with 2-3 subheadings, clear paragraphs, a blockquote or bullet list, and 2-3 relevant hashtags at the end), a "category" strictly from ["Study Notes", "Discussion", "Question", "Resources", "Tips"], and 3 hashtag "tags". Write in the same language as the prompt.',
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          title: { type: Type.STRING, description: 'Editorial headline without quotes.' },
-          content: { type: Type.STRING, description: 'Well-structured Markdown article body.' },
-          category: {
-            type: Type.STRING,
-            description: 'One of: Study Notes, Discussion, Question, Resources, Tips',
-          },
-          tags: {
-            type: Type.ARRAY,
-            items: { type: Type.STRING },
-            description: 'Relevant hashtags starting with #.',
-          },
-        },
-        required: ['title', 'content', 'category', 'tags'],
-      },
-    },
-  });
-
-  const rawText = (response.text ?? '').trim();
-  if (!rawText) {
-    throw new Error('AI writer returned an empty draft.');
-  }
-
-  const parsed = JSON.parse(rawText) as {
+  const data = await callDeepSeekAgent<{
     title?: string;
     content?: string;
     category?: string;
     tags?: string[];
-  };
+  }>(fnName, {
+    action: 'generate',
+    prompt: params.prompt,
+    tone: params.tone,
+    systemPrompt:
+      'You are an editorial writer for Companion. Return structured JSON with a crisp human headline ("title"), rich Markdown body ("content" with 2-3 subheadings, clear paragraphs, a blockquote or bullet list, and 2-3 relevant hashtags at the end), a "category" strictly from ["Study Notes", "Discussion", "Question", "Resources", "Tips"], and 3 hashtag "tags". Write in the same language as the prompt. Return ONLY valid JSON.',
+  });
+
+  if (!data.title || !data.content) {
+    throw new Error('The DeepSeek agent returned an incomplete draft.');
+  }
+
   const validCategories = ['Study Notes', 'Discussion', 'Question', 'Resources', 'Tips'];
   const category =
-    parsed.category && validCategories.includes(parsed.category)
-      ? parsed.category
-      : 'Study Notes';
+    data.category && validCategories.includes(data.category) ? data.category : 'Study Notes';
 
   return {
-    title: String(parsed.title || 'Untitled Essay').replace(/^["']|["']$/g, '').trim(),
-    content: String(parsed.content || '').trim(),
+    title: String(data.title).replace(/^["']|["']$/g, '').trim(),
+    content: String(data.content).trim(),
     category,
-    tags: Array.isArray(parsed.tags) ? parsed.tags.slice(0, 5).map(String) : ['#Companion'],
+    tags: Array.isArray(data.tags) ? data.tags.slice(0, 5).map(String) : ['#Companion'],
   };
 }
+
+export { getPublicBaseUrl };
