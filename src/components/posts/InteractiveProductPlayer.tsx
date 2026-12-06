@@ -380,6 +380,7 @@ export function InteractiveProductPlayer({
                   key={`${loadedAccess.assetId}-${reloadNonce}`}
                   title={loadedAccess.label}
                   src={iframeRenderUrl}
+                  allow="autoplay; fullscreen"
                   sandbox="allow-scripts allow-forms allow-pointer-lock"
                   referrerPolicy="no-referrer"
                   className="h-full w-full border-0 bg-white"
@@ -390,6 +391,7 @@ export function InteractiveProductPlayer({
                   key={`${loadedAccess.assetId}-${reloadNonce}`}
                   title={loadedAccess.label}
                   srcDoc={prepareSandboxedHtml(loadedAccess.html)}
+                  allow="autoplay; fullscreen"
                   sandbox="allow-scripts allow-forms allow-pointer-lock"
                   referrerPolicy="no-referrer"
                   className="h-full w-full border-0 bg-white"
@@ -400,6 +402,7 @@ export function InteractiveProductPlayer({
                   key={`${loadedAccess.assetId}-${reloadNonce}`}
                   title={loadedAccess.label}
                   src={loadedAccess.url}
+                  allow="autoplay; fullscreen"
                   sandbox="allow-scripts allow-forms allow-pointer-lock"
                   referrerPolicy="no-referrer"
                   className="h-full w-full border-0 bg-white"
@@ -414,6 +417,7 @@ export function InteractiveProductPlayer({
                     key={`ext-${reloadNonce}`}
                     title={post.title}
                     src={safeGameUrl}
+                    allow="autoplay; fullscreen"
                     sandbox="allow-scripts allow-forms allow-pointer-lock"
                     referrerPolicy="no-referrer"
                     className="h-full w-full rounded-lg border-0 bg-white"
