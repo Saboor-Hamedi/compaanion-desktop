@@ -12,6 +12,11 @@ import {
   normalizeYouTubeUrl,
   stripYouTubeFallback,
 } from '../../src/utils/youtube.ts';
+import {
+  buildProductPreview,
+  canViewFullContent,
+  normalizeProductType,
+} from '../services/entitlements.ts';
 import type {
   AdminAnalytics,
   AIRecommendation,
@@ -19,6 +24,9 @@ import type {
   Post,
   PostInput,
   PostStatus,
+  ProductMetadata,
+  ProductType,
+  StoreSort,
   UserProfile,
   UserRole,
 } from '../../src/types/index.ts';
@@ -28,10 +36,50 @@ const POST_BASE_SELECT =
 const POST_EXTENDED_SELECT =
   'id, author_id, title, content, prompt_used, tone, cover_image, youtube_url, created_at, updated_at, likes_count, is_featured, price, status, category, thumbnail_style, profiles!posts_author_id_fkey(full_name, avatar_url)';
 
+// Product columns are optional at runtime: the app keeps working (treating
+// everything as an article) until the SQL migration is applied.
+const POST_PRODUCT_SELECT =
+  'id, author_id, title, content, prompt_used, tone, cover_image, youtube_url, product_type, preview, metadata, created_at, updated_at, likes_count, is_featured, price, status, category, thumbnail_style, profiles!posts_author_id_fkey(full_name, avatar_url)';
+const POST_PRODUCT_BASE_SELECT =
+  'id, author_id, title, content, prompt_used, tone, cover_image, product_type, preview, metadata, created_at, updated_at, likes_count, is_featured, price, status, category, thumbnail_style, profiles!posts_author_id_fkey(full_name, avatar_url)';
+
 function isMissingYoutubeColumnError(err: { code?: string; message?: string } | null): boolean {
   if (!err) return false;
   const msg = String(err.message || '').toLowerCase();
   return err.code === '42703' || msg.includes('youtube_url');
+}
+
+let productColumnsCache: boolean | null = null;
+
+/** Probes once whether the product-model migration has been applied. */
+async function supportsProductColumns(): Promise<boolean> {
+  if (productColumnsCache !== null) return productColumnsCache;
+  try {
+    const supabase = getSupabaseClient();
+    const { error } = await supabase.from('posts').select('product_type, preview, metadata').limit(1);
+    if (!error) {
+      productColumnsCache = true;
+      return true;
+    }
+    const msg = String(error.message || '').toLowerCase();
+    if (
+      error.code === '42703' ||
+      msg.includes('product_type') ||
+      msg.includes('preview') ||
+      msg.includes('metadata')
+    ) {
+      productColumnsCache = false;
+      return false;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function toProductMetadata(value: unknown): ProductMetadata | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  return value as ProductMetadata;
 }
 
 function normalizeRole(role?: string | null): UserRole {
@@ -49,7 +97,8 @@ function extractTagsFromContent(content: string): string[] {
 function mapSupabasePost(
   row: Record<string, unknown>,
   likedSet: Set<string>,
-  purchasedSet: Set<string>
+  purchasedSet: Set<string>,
+  access?: { userId?: string; role?: UserRole }
 ): Post {
   const profilesField = row.profiles as
     | { full_name?: string; avatar_url?: string }
@@ -59,12 +108,27 @@ function mapSupabasePost(
   const authorObj = Array.isArray(profilesField) ? profilesField[0] : profilesField;
   const stripped = stripYouTubeFallback(String(row.content || ''));
   const id = String(row.id);
+  const price = parseFloat(String(row.price || '0')) || 0;
+  const hasPurchased = purchasedSet.has(id);
+  const explicitPreview = row.preview ? String(row.preview) : undefined;
+
+  // Entitlement decision is made here, once, for every response. Locked paid
+  // products only ever leave the server as a teaser + metadata.
+  const fullContent = canViewFullContent({
+    price,
+    hasPurchased,
+    isAuthor: Boolean(access?.userId) && String(row.author_id) === access?.userId,
+    role: access?.role,
+  });
+  const content = fullContent
+    ? stripped.content
+    : buildProductPreview(stripped.content, explicitPreview);
 
   return {
     id,
     authorId: String(row.author_id),
     title: String(row.title || ''),
-    content: stripped.content,
+    content,
     prompt: String(row.prompt_used || ''),
     tone: String(row.tone || ''),
     author: authorObj?.full_name || 'Companion',
@@ -79,13 +143,17 @@ function mapSupabasePost(
     tags: extractTagsFromContent(stripped.content),
     isFeatured: Boolean(row.is_featured),
     status: row.status === 'private' ? 'private' : 'public',
-    price: parseFloat(String(row.price || '0')) || 0,
-    hasPurchased: purchasedSet.has(id),
+    price,
+    hasPurchased,
     isLiked: likedSet.has(id),
+    productType: normalizeProductType(row.product_type),
+    preview: explicitPreview,
+    metadata: toProductMetadata(row.metadata),
+    isPreview: !fullContent,
   };
 }
 
-function mapLocalPost(row: StoredPost, userId?: string): Post {
+function mapLocalPost(row: StoredPost, userId?: string, role?: UserRole): Post {
   const author = localStore.profiles.find((p) => p.id === row.author_id);
   const stripped = stripYouTubeFallback(row.content);
   const isLiked = userId ? localStore.likes.has(`${userId}:${row.id}`) : false;
@@ -97,12 +165,19 @@ function mapLocalPost(row: StoredPost, userId?: string): Post {
           pu.payment_status === 'completed'
       )
     : false;
+  const explicitPreview = row.preview || undefined;
+  const fullContent = canViewFullContent({
+    price: row.price,
+    hasPurchased,
+    isAuthor: Boolean(userId) && row.author_id === userId,
+    role,
+  });
 
   return {
     id: row.id,
     authorId: row.author_id,
     title: row.title,
-    content: stripped.content,
+    content: fullContent ? stripped.content : buildProductPreview(stripped.content, explicitPreview),
     prompt: row.prompt_used || '',
     tone: row.tone || '',
     author: author?.full_name || 'Companion',
@@ -120,10 +195,23 @@ function mapLocalPost(row: StoredPost, userId?: string): Post {
     price: row.price,
     hasPurchased,
     isLiked,
+    productType: normalizeProductType(row.product_type),
+    preview: explicitPreview,
+    metadata: toProductMetadata(row.metadata),
+    isPreview: !fullContent,
   };
 }
 
 export const repository = {
+  /**
+   * Whether the product-model migration (product_type/preview/metadata) has
+   * been applied. The app degrades to article-only when it has not.
+   */
+  async productModelReady(): Promise<boolean> {
+    if (!isSupabaseConfigured()) return true;
+    return supportsProductColumns();
+  },
+
   // ---------------- PROFILES & AUTH ----------------
   async findProfileByEmail(email: string): Promise<StoredProfile | null> {
     const normalized = email.toLowerCase().trim();
@@ -397,9 +485,13 @@ export const repository = {
     limit?: number;
     cursor?: string;
     includePrivate?: boolean;
+    /** Restrict to one catalogue kind; omit/`all` returns every product. */
+    productType?: ProductType | 'all';
+    sort?: StoreSort;
   }): Promise<{ posts: Post[]; hasMore: boolean; nextCursor: string | null }> {
     const limit = Math.min(Math.max(params.limit || 15, 1), 50);
     const search = (params.search || '').trim();
+    const sort: StoreSort = params.sort || 'newest';
 
     if (search && params.userId) {
       this.recordSearchHistory(params.userId, search).catch(() => {});
@@ -410,23 +502,35 @@ export const repository = {
       const canSeePrivate =
         params.includePrivate &&
         (params.userRole === 'admin' || params.userRole === 'manager');
+      const hasProductCols = await supportsProductColumns();
+      const typeFilter =
+        params.productType && params.productType !== 'all' ? params.productType : null;
 
       const buildQuery = (cols: string) => {
-        let q = supabase
-          .from('posts')
-          .select(cols)
-          .order('created_at', { ascending: false });
+        let q = supabase.from('posts').select(cols);
+
+        if (sort === 'price-low') {
+          q = q.order('price', { ascending: true }).order('created_at', { ascending: false });
+        } else if (sort === 'price-high') {
+          q = q.order('price', { ascending: false }).order('created_at', { ascending: false });
+        } else {
+          q = q.order('created_at', { ascending: false });
+        }
 
         if (!canSeePrivate) {
           q = q.eq('status', 'public');
         }
-        if (params.cursor) {
+        // Cursor paging is only stable for the newest-first ordering.
+        if (params.cursor && sort === 'newest') {
           q = q.lt('created_at', params.cursor);
         }
         q = q.limit(limit + 1);
 
         if (params.category && params.category !== 'All') {
           q = q.eq('category', params.category);
+        }
+        if (typeFilter && hasProductCols) {
+          q = q.eq('product_type', typeFilter);
         }
         if (search) {
           const safe = search.replace(/[,()]/g, ' ');
@@ -440,9 +544,13 @@ export const repository = {
         return q;
       };
 
-      let { data: rows, error } = await buildQuery(POST_EXTENDED_SELECT);
+      let { data: rows, error } = await buildQuery(
+        hasProductCols ? POST_PRODUCT_SELECT : POST_EXTENDED_SELECT
+      );
       if (error && isMissingYoutubeColumnError(error)) {
-        const retry = await buildQuery(POST_BASE_SELECT);
+        const retry = await buildQuery(
+          hasProductCols ? POST_PRODUCT_BASE_SELECT : POST_BASE_SELECT
+        );
         rows = retry.data;
         error = retry.error;
       }
@@ -474,8 +582,16 @@ export const repository = {
         purchasedSet = new Set((purchasesRes.data || []).map((p) => String(p.post_id)));
       }
 
-      const posts = pageRows.map((r) => mapSupabasePost(r, likedSet, purchasedSet));
-      const nextCursor = hasMore && posts.length > 0 ? posts[posts.length - 1].createdAt : null;
+      const posts = pageRows.map((r) =>
+        mapSupabasePost(r, likedSet, purchasedSet, {
+          userId: params.userId,
+          role: params.userRole,
+        })
+      );
+      const nextCursor =
+        hasMore && posts.length > 0 && sort === 'newest'
+          ? posts[posts.length - 1].createdAt
+          : null;
       return { posts, hasMore, nextCursor };
     }
 
@@ -483,13 +599,24 @@ export const repository = {
     const canSeePrivate =
       params.includePrivate &&
       (params.userRole === 'admin' || params.userRole === 'manager');
+    const typeFilter =
+      params.productType && params.productType !== 'all' ? params.productType : null;
 
     let filtered = [...localStore.posts].sort(
       (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
     );
 
+    if (sort === 'price-low') {
+      filtered.sort((a, b) => a.price - b.price);
+    } else if (sort === 'price-high') {
+      filtered.sort((a, b) => b.price - a.price);
+    }
+
     if (!canSeePrivate) {
       filtered = filtered.filter((p) => p.status === 'public');
+    }
+    if (typeFilter) {
+      filtered = filtered.filter((p) => normalizeProductType(p.product_type) === typeFilter);
     }
     if (params.category && params.category !== 'All') {
       filtered = filtered.filter((p) => p.category === params.category);
@@ -503,31 +630,35 @@ export const repository = {
           (p.category || '').toLowerCase().includes(qLower)
       );
     }
-    if (params.cursor) {
+    if (params.cursor && sort === 'newest') {
       const cursorMs = new Date(params.cursor).getTime();
       filtered = filtered.filter((p) => new Date(p.created_at).getTime() < cursorMs);
     }
 
     const hasMore = filtered.length > limit;
     const pageRows = hasMore ? filtered.slice(0, limit) : filtered;
-    const posts = pageRows.map((row) => mapLocalPost(row, params.userId));
-    const nextCursor = hasMore && posts.length > 0 ? posts[posts.length - 1].createdAt : null;
+    const posts = pageRows.map((row) => mapLocalPost(row, params.userId, params.userRole));
+    const nextCursor =
+      hasMore && posts.length > 0 && sort === 'newest'
+        ? posts[posts.length - 1].createdAt
+        : null;
     return { posts, hasMore, nextCursor };
   },
 
-  async getPostById(id: string, userId?: string): Promise<Post | null> {
+  async getPostById(id: string, userId?: string, role?: UserRole): Promise<Post | null> {
     if (isSupabaseConfigured()) {
       const supabase = getSupabaseClient();
+      const hasProductCols = await supportsProductColumns();
       let { data: row, error } = await supabase
         .from('posts')
-        .select(POST_EXTENDED_SELECT)
+        .select(hasProductCols ? POST_PRODUCT_SELECT : POST_EXTENDED_SELECT)
         .eq('id', id)
         .maybeSingle();
 
       if (error && isMissingYoutubeColumnError(error)) {
         const retry = await supabase
           .from('posts')
-          .select(POST_BASE_SELECT)
+          .select(hasProductCols ? POST_PRODUCT_BASE_SELECT : POST_BASE_SELECT)
           .eq('id', id)
           .maybeSingle();
         row = retry.data as typeof row;
@@ -558,12 +689,15 @@ export const repository = {
         if (purchaseRes.data) purchasedSet.add(id);
       }
 
-      return mapSupabasePost(row as unknown as Record<string, unknown>, likedSet, purchasedSet);
+      return mapSupabasePost(row as unknown as Record<string, unknown>, likedSet, purchasedSet, {
+        userId,
+        role,
+      });
     }
 
     const row = localStore.posts.find((p) => p.id === id);
     if (!row) return null;
-    return mapLocalPost(row, userId);
+    return mapLocalPost(row, userId, role);
   },
 
   async createPost(authorId: string, input: PostInput): Promise<Post> {
@@ -571,6 +705,9 @@ export const repository = {
     const normalizedYt = normalizeYouTubeUrl(input.youtubeUrl);
     const priceValue = Math.max(0, Number(input.price || 0) || 0);
     const statusValue: PostStatus = input.status === 'private' ? 'private' : 'public';
+    const productType = normalizeProductType(input.productType);
+    const previewValue = input.preview?.trim() ? input.preview.trim() : null;
+    const metadataValue = toProductMetadata(input.metadata) || null;
 
     if (isSupabaseConfigured()) {
       const supabase = getSupabaseClient();
@@ -587,10 +724,20 @@ export const repository = {
         status: statusValue,
         price: priceValue,
       };
+      const productPayload = {
+        ...basePayload,
+        product_type: productType,
+        preview: previewValue,
+        metadata: metadataValue || {},
+      };
+      const hasProductCols = await supportsProductColumns();
 
       let { data, error } = await supabase
         .from('posts')
-        .insert({ ...basePayload, youtube_url: normalizedYt })
+        .insert({
+          ...(hasProductCols ? productPayload : basePayload),
+          youtube_url: normalizedYt,
+        })
         .select('id')
         .single();
 
@@ -598,7 +745,7 @@ export const repository = {
         const retry = await supabase
           .from('posts')
           .insert({
-            ...basePayload,
+            ...(hasProductCols ? productPayload : basePayload),
             content: attachYouTubeFallback(basePayload.content, normalizedYt),
           })
           .select('id')
@@ -628,12 +775,15 @@ export const repository = {
       is_featured: Boolean(input.isFeatured),
       status: statusValue,
       price: priceValue,
+      product_type: productType,
+      preview: previewValue,
+      metadata: metadataValue || {},
       likes_count: 0,
       created_at: nowIso,
       updated_at: nowIso,
     };
     localStore.posts.unshift(newPost);
-    return mapLocalPost(newPost, authorId);
+    return mapLocalPost(newPost, authorId, 'admin');
   },
 
   async updatePost(id: string, input: Partial<PostInput>): Promise<Post | null> {
@@ -663,12 +813,28 @@ export const repository = {
       if (input.isFeatured !== undefined) {
         updatePayload.is_featured = Boolean(input.isFeatured);
       }
+      if (input.productType !== undefined) {
+        updatePayload.product_type = normalizeProductType(input.productType);
+      }
+      if (input.preview !== undefined) {
+        updatePayload.preview = input.preview?.trim() ? input.preview.trim() : null;
+      }
+      if (input.metadata !== undefined) {
+        updatePayload.metadata = toProductMetadata(input.metadata) || {};
+      }
+
+      // Drop product columns if the migration hasn't been applied yet.
+      if (!(await supportsProductColumns())) {
+        delete updatePayload.product_type;
+        delete updatePayload.preview;
+        delete updatePayload.metadata;
+      }
 
       let { error } = await supabase.from('posts').update(updatePayload).eq('id', id);
       if (error && isMissingYoutubeColumnError(error)) {
         const { youtube_url, ...fallback } = updatePayload;
         if (input.youtubeUrl !== undefined) {
-          const existing = await this.getPostById(id);
+          const existing = await this.getPostById(id, undefined, 'admin');
           fallback.content = attachYouTubeFallback(
             String(fallback.content ?? existing?.content ?? ''),
             youtube_url ? String(youtube_url) : null
@@ -678,7 +844,7 @@ export const repository = {
         error = retry.error;
       }
       if (error) throw error;
-      return this.getPostById(id);
+      return this.getPostById(id, undefined, 'admin');
     }
 
     const found = localStore.posts.find((p) => p.id === id);
@@ -701,9 +867,18 @@ export const repository = {
     }
     if (input.price !== undefined) found.price = Math.max(0, Number(input.price) || 0);
     if (input.isFeatured !== undefined) found.is_featured = Boolean(input.isFeatured);
+    if (input.productType !== undefined) {
+      found.product_type = normalizeProductType(input.productType);
+    }
+    if (input.preview !== undefined) {
+      found.preview = input.preview?.trim() ? input.preview.trim() : null;
+    }
+    if (input.metadata !== undefined) {
+      found.metadata = toProductMetadata(input.metadata) || {};
+    }
     found.updated_at = new Date().toISOString();
 
-    return mapLocalPost(found);
+    return mapLocalPost(found, undefined, 'admin');
   },
 
   async deletePost(id: string): Promise<void> {

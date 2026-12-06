@@ -1,0 +1,289 @@
+:root {
+  /* Parallel L-shaped chrome: the titlebar is 35px tall and the activity
+     bar is 35px wide — the same 35px module. Window caption buttons span
+     the full 35px titlebar height (46px wide each, like native). */
+  --titlebar-h: 35px;
+  --activitybar-w: 35px;
+  --scrollbar-thumb: color-mix(in srgb, var(--text-secondary) 30%, transparent);
+}
+
+/* ============================================================
+   Global app titlebar (web, desktop, mobile) — 35px fixed overlay,
+   running parallel to the fixed 35px activity bar (see the ≥768px
+   left offset below). Fixed (not sticky) with a translucent blur
+   surface, so page content scrolls underneath it and the bar itself
+   never moves. App.tsx adds a 35px spacer so nothing is hidden
+   beneath it at scroll-top.
+   ============================================================ */
+.app-titlebar {
+  position: fixed;
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: 45;
+  display: flex;
+  /* Stretch (not center) so the window caption buttons provably span the
+     full titlebar height; inner clusters opt back into centering. */
+  align-items: stretch;
+  gap: 8px;
+  height: var(--titlebar-h);
+  padding: 0 0 0 10px;
+  user-select: none;
+  -webkit-user-select: none;
+  color: var(--text-secondary);
+  background: color-mix(in srgb, var(--bg-canvas) 76%, transparent);
+  border-bottom: 1px solid var(--border-hairline);
+  backdrop-filter: saturate(150%) blur(16px);
+  -webkit-backdrop-filter: saturate(150%) blur(16px);
+}
+
+.app-titlebar.is-mac {
+  padding-left: 76px;
+}
+
+/* Desktop/tablet: the titlebar runs parallel to the fixed full-height
+   activity bar — it starts where the 35px activity strip ends. */
+@media (min-width: 768px) {
+  .app-titlebar {
+    left: var(--activitybar-w, 35px);
+  }
+}
+
+.titlebar-left {
+  display: flex;
+  align-self: center;
+  align-items: center;
+  gap: 7px;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.titlebar-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.titlebar-mark {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--chrome-radius, 5px);
+  font-family: var(--font-serif);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  color: #ffffff;
+  background: var(--accent-brand);
+  box-shadow:
+    0 1px 2px color-mix(in srgb, #000 22%, transparent),
+    inset 0 1px 0 color-mix(in srgb, #fff 28%, transparent);
+}
+
+.titlebar-wordmark {
+  font-family: var(--font-serif);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--text-primary);
+}
+
+.titlebar-divider {
+  flex: 0 0 auto;
+  width: 1px;
+  height: 12px;
+  background: var(--border-hairline);
+}
+
+.titlebar-section {
+  overflow: hidden;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-secondary);
+}
+
+/* The ONLY drag region on desktop: this empty strip between the left
+   cluster and the actions. Interactive elements are never inside a
+   drag region, so clicks can never drag the window — and dragging
+   starts only from genuinely empty titlebar space. */
+.titlebar-drag {
+  flex: 1 1 auto;
+  height: 100%;
+  min-width: 16px;
+}
+
+.titlebar-actions {
+  display: flex;
+  align-self: stretch;
+  align-items: center;
+  gap: 2px;
+  flex: 0 0 auto;
+  padding-right: 6px;
+}
+
+/* When native window controls are present they sit flush to the right
+   edge, so the action cluster needs no right padding. */
+.titlebar-actions:has(.titlebar-window-controls) {
+  padding-right: 0;
+}
+
+.titlebar-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: var(--chrome-radius, 5px);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    color 150ms ease,
+    border-color 150ms ease;
+}
+
+.titlebar-action:hover {
+  background: var(--bg-muted);
+  border-color: var(--border-hairline);
+  color: var(--text-primary);
+}
+
+.titlebar-action:focus-visible {
+  outline: 2px solid var(--accent-brand);
+  outline-offset: 1px;
+}
+
+.titlebar-action svg {
+  width: 13px;
+  height: 13px;
+  flex: 0 0 auto;
+}
+
+.titlebar-kbd {
+  padding: 0 3px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 4px;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  line-height: 1.5;
+}
+
+/* Native-style caption buttons: 46px wide × full titlebar height (35px),
+   flush with the top and right edges of the window. The header and the
+   actions wrapper both stretch, so these provably fill the bar. */
+.titlebar-window-controls {
+  display: flex;
+  align-items: stretch;
+  align-self: stretch;
+  height: var(--titlebar-h);
+  flex: 0 0 auto;
+}
+
+.titlebar-window-controls button {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: var(--titlebar-h);
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.titlebar-window-controls button:hover {
+  background: color-mix(in srgb, var(--text-primary) 10%, transparent);
+  color: var(--text-primary);
+}
+
+.titlebar-window-controls button:active {
+  background: color-mix(in srgb, var(--text-primary) 18%, transparent);
+}
+
+.titlebar-window-controls button.is-close:hover {
+  background: #c83e37;
+  color: #ffffff;
+}
+
+.titlebar-window-controls button.is-close:active {
+  background: #a9322c;
+  color: #ffffff;
+}
+
+.titlebar-window-controls svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* ============================================================
+   Premium scrollbars (subtle, theme-aware)
+   ============================================================ */
+@media (pointer: fine) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
+
+  ::-webkit-scrollbar {
+    width: 11px;
+    height: 11px;
+  }
+
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    border: 3px solid transparent;
+    border-radius: 999px;
+    background: var(--scrollbar-thumb);
+    background-clip: content-box;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: color-mix(in srgb, var(--text-secondary) 48%, transparent);
+    background-clip: content-box;
+  }
+}
+
+/* Touch devices: actions grow to the full bar height (still slim,
+   but a real touch target). */
+@media (pointer: coarse) {
+  .titlebar-action {
+    height: var(--titlebar-h);
+    min-width: 38px;
+    padding: 0 9px;
+  }
+}
+
+@media (max-width: 767px) {
+  .app-titlebar {
+    padding-left: 8px;
+  }
+
+  .app-titlebar.is-mac {
+    padding-left: 76px;
+  }
+
+  .titlebar-section,
+  .titlebar-wordmark,
+  .titlebar-divider {
+    display: none;
+  }
+}

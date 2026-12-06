@@ -23,6 +23,11 @@ import {
   signSessionToken,
   verifySessionToken,
 } from '../server/services/session.ts';
+import {
+  buildProductPreview,
+  canViewFullContent,
+  normalizeProductType,
+} from '../server/services/entitlements.ts';
 
 describe('Editorial Formatting Utilities', () => {
   it('formats prices cleanly', () => {
@@ -134,6 +139,39 @@ describe('Session Token Signing & Revocation', () => {
     // Revoked token must fail verification immediately
     revokeSessionToken(token);
     assert.equal(verifySessionToken(token), null);
+  });
+});
+
+describe('Product Entitlements (server-enforced paywall)', () => {
+  it('normalizes unknown product types to article', () => {
+    assert.equal(normalizeProductType('lesson'), 'lesson');
+    assert.equal(normalizeProductType('GAME'), 'game');
+    assert.equal(normalizeProductType('podcast'), 'article');
+    assert.equal(normalizeProductType(undefined), 'article');
+  });
+
+  it('lets free products be read by anyone', () => {
+    assert.equal(
+      canViewFullContent({ price: 0, hasPurchased: false, isAuthor: false, role: 'reader' }),
+      true
+    );
+  });
+
+  it('withholds paid bodies until purchased, authored, or managed', () => {
+    const base = { price: 9.5, hasPurchased: false, isAuthor: false, role: 'reader' as const };
+    assert.equal(canViewFullContent(base), false);
+    assert.equal(canViewFullContent({ ...base, hasPurchased: true }), true);
+    assert.equal(canViewFullContent({ ...base, isAuthor: true }), true);
+    assert.equal(canViewFullContent({ ...base, role: 'manager' }), true);
+    assert.equal(canViewFullContent({ ...base, role: 'admin' }), true);
+    assert.equal(canViewFullContent({ ...base, role: undefined }), false);
+  });
+
+  it('prefers an author-written teaser and otherwise derives a bounded excerpt', () => {
+    assert.equal(buildProductPreview('Full body text', 'Custom hook'), 'Custom hook');
+    const derived = buildProductPreview('word '.repeat(200));
+    assert.ok(derived.length <= 321, 'derived preview must stay bounded');
+    assert.ok(derived.endsWith('…'), 'derived preview should be trimmed with an ellipsis');
   });
 });
 

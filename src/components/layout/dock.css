@@ -1,0 +1,337 @@
+/* ============================================================
+   Companion island dock (phones) — bottom-centre floating island
+   - Fluid: items share the island width equally (flex: 1 1 0) and the
+     island itself is capped at min(430px, 100vw - 20px), so 4, 5 or 6
+     destinations (admin AI Tutor) fit any viewport from 320px up —
+     nothing ever overflows or clips off-screen.
+   - 5px radius system (--chrome-radius) shared with the titlebar and
+     activity bar bars.
+   - Below 400px, or with 6 items (dense), only the active destination
+     keeps its text label; the rest stay icon-only with aria-labels.
+   - Token-driven (all three themes), safe-area aware, reduced-motion
+     and forced-colours safe.
+   ============================================================ */
+
+.dock-root {
+  position: fixed;
+  left: 50%;
+  bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+  z-index: 40;
+  width: min(430px, calc(100vw - 20px));
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.dock-island {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  width: 100%;
+  min-height: 60px;
+  padding: 6px;
+  border: 1px solid color-mix(in srgb, var(--text-primary) 14%, var(--border-hairline));
+  border-radius: var(--chrome-radius, 5px);
+  background: color-mix(in srgb, var(--bg-surface) 88%, transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, #ffffff 16%, transparent),
+    0 1px 2px color-mix(in srgb, #000000 8%, transparent),
+    0 16px 40px -18px color-mix(in srgb, #000000 55%, transparent);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  pointer-events: auto;
+  user-select: none;
+  -webkit-user-select: none;
+  animation: dock-enter 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes dock-enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.dock-group {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: stretch;
+  gap: 2px;
+  min-width: 0;
+}
+
+.dock-item {
+  position: relative;
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 48px;
+  padding: 6px 2px 5px;
+  border: 0;
+  border-radius: var(--chrome-radius, 5px);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background-color 160ms ease,
+    color 160ms ease,
+    box-shadow 160ms ease,
+    transform 120ms ease;
+}
+
+@media (hover: hover) {
+  .dock-item:hover {
+    background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+    color: var(--text-primary);
+  }
+}
+
+.dock-item:active {
+  transform: scale(0.94);
+}
+
+.dock-item:focus-visible {
+  outline: 2px solid var(--accent-brand);
+  outline-offset: 1px;
+}
+
+.dock-item svg {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 auto;
+}
+
+/* Active destination: recessed surface, accent icon, full-strength label,
+   and a short accent bar centred along the top edge. */
+.dock-item[data-active='true'] {
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  box-shadow:
+    inset 0 0 0 1px var(--border-hairline),
+    0 1px 2px color-mix(in srgb, #000000 8%, transparent);
+}
+
+.dock-item[data-active='true']::before {
+  content: '';
+  position: absolute;
+  top: 4px;
+  left: 50%;
+  width: 14px;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--accent-brand);
+  transform: translateX(-50%);
+}
+
+.dock-item[data-active='true'] svg {
+  color: var(--accent-brand);
+}
+
+.dock-label {
+  max-width: 100%;
+  overflow: hidden;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.dock-item[data-active='true'] .dock-label {
+  color: var(--text-primary);
+}
+
+/* Hairline divider with faded ends so it melts into the island surface. */
+.dock-divider {
+  flex: 0 0 auto;
+  width: 1px;
+  margin: 10px 4px;
+  background: linear-gradient(
+    180deg,
+    transparent,
+    var(--border-hairline) 25%,
+    var(--border-hairline) 75%,
+    transparent
+  );
+}
+
+/* Primary action: accent-filled, icon + short text label (text drops away
+   on narrow islands — see breakpoints below — the aria-label always names it). */
+.dock-primary {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 48px;
+  min-height: 48px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--chrome-radius, 5px);
+  background: var(--accent-brand);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, #ffffff 24%, transparent),
+    0 6px 16px -8px color-mix(in srgb, var(--accent-brand) 80%, transparent);
+  transition:
+    background-color 160ms ease,
+    transform 120ms ease,
+    box-shadow 160ms ease;
+}
+
+@media (hover: hover) {
+  .dock-primary:hover {
+    background: var(--accent-brand-hover);
+  }
+}
+
+.dock-primary:active {
+  transform: scale(0.94);
+}
+
+.dock-primary:focus-visible {
+  outline: 2px solid var(--accent-brand);
+  outline-offset: 2px;
+}
+
+.dock-primary svg {
+  width: 19px;
+  height: 19px;
+  flex: 0 0 auto;
+}
+
+/* Guest is on the Auth route: the primary action is where they are. */
+.dock-primary[data-active='true'] {
+  box-shadow:
+    inset 0 0 0 2px color-mix(in srgb, #ffffff 55%, transparent),
+    0 6px 16px -8px color-mix(in srgb, var(--accent-brand) 80%, transparent);
+}
+
+/* Dense island (6 destinations, admin): active item widens to keep its
+   label readable; inactive items are icon-only. */
+.dock-island[data-dense='true'] .dock-item[data-active='true'] {
+  flex: 1.7 1 0;
+}
+
+.dock-island[data-dense='true'] .dock-item:not([data-active='true']) .dock-label,
+.dock-island[data-dense='true'] .dock-primary-label {
+  display: none;
+}
+
+.dock-island[data-dense='true'] .dock-primary {
+  padding: 0 10px;
+}
+
+@media (min-width: 768px) {
+  .dock-root {
+    display: none;
+  }
+}
+
+/* Narrow phones: same active-label-only treatment, primary icon-only. */
+@media (max-width: 399px) {
+  .dock-island .dock-item:not([data-active='true']) .dock-label,
+  .dock-primary-label {
+    display: none;
+  }
+
+  .dock-item[data-active='true'] {
+    flex: 1.6 1 0;
+  }
+
+  .dock-primary {
+    padding: 0 10px;
+  }
+}
+
+/* Very small screens / landscape phones: tighten chrome, keep 44px+ targets. */
+@media (max-width: 374px) {
+  .dock-root {
+    width: calc(100vw - 12px);
+    bottom: calc(6px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .dock-island {
+    min-height: 56px;
+    padding: 5px;
+  }
+
+  .dock-item {
+    min-height: 46px;
+    gap: 2px;
+    padding: 5px 1px 4px;
+  }
+
+  .dock-item svg {
+    width: 19px;
+    height: 19px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dock-island {
+    animation: none;
+  }
+
+  .dock-item,
+  .dock-primary {
+    transition: none;
+  }
+
+  .dock-item:active,
+  .dock-primary:active {
+    transform: none;
+  }
+}
+
+/* Windows high-contrast: never rely on colour/shadow alone. */
+@media (forced-colors: active) {
+  .dock-island {
+    border: 1px solid CanvasText;
+    background: Canvas;
+    forced-color-adjust: none;
+  }
+
+  .dock-item[data-active='true'] {
+    background: Highlight;
+    color: HighlightText;
+    box-shadow: inset 0 0 0 1px HighlightText;
+  }
+
+  .dock-item[data-active='true'] svg,
+  .dock-item[data-active='true'] .dock-label {
+    color: HighlightText;
+  }
+
+  .dock-item[data-active='true']::before {
+    background: HighlightText;
+  }
+
+  .dock-primary {
+    border: 1px solid ButtonText;
+    background: ButtonFace;
+    color: ButtonText;
+    forced-color-adjust: none;
+  }
+
+  .dock-divider {
+    background: CanvasText;
+  }
+}

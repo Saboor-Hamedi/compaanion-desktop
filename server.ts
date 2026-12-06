@@ -16,6 +16,7 @@ import { authRouter } from './server/routes/auth.ts';
 import { paymentsRouter } from './server/routes/payments.ts';
 import { postsRouter } from './server/routes/posts.ts';
 import { searchRouter } from './server/routes/search.ts';
+import { repository } from './server/db/repository.ts';
 import type { SystemStatus } from './src/types/index.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -144,6 +145,7 @@ async function startServer() {
         aiProvider: usingEdgeAi
           ? `supabase-edge:${getCompanionAiEdgeFunctionName()}`
           : 'unconfigured',
+        productModelReady: await repository.productModelReady(),
       };
       res.json(status);
     } catch {

@@ -1,9 +1,18 @@
 import React from 'react';
-import { BookOpen, FilePlus2, GraduationCap, LogIn, Settings, Sparkles, User } from 'lucide-react';
+import {
+  BookOpen,
+  FilePlus2,
+  GraduationCap,
+  LogIn,
+  ShoppingBag,
+  Sparkles,
+  User,
+} from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.tsx';
 import { canManagePosts, isAdmin } from '../../utils/roles.ts';
+import './dock.css';
 
-export type NavRoute = 'feed' | 'lessons' | 'ai' | 'profile' | 'settings' | 'auth';
+export type NavRoute = 'feed' | 'store' | 'lessons' | 'ai' | 'profile' | 'settings' | 'auth';
 
 interface BottomBarProps {
   activeRoute: NavRoute;
@@ -17,28 +26,27 @@ const NAV_ITEMS: Array<{
   icon: React.ComponentType<{ className?: string }>;
 }> = [
   { id: 'feed', label: 'Feed', icon: BookOpen },
+  { id: 'store', label: 'Store', icon: ShoppingBag },
   { id: 'lessons', label: 'Lessons', icon: GraduationCap },
-  { id: 'ai', label: 'AI Tutor', icon: Sparkles },
+  { id: 'ai', label: 'AI', icon: Sparkles },
   { id: 'profile', label: 'Profile', icon: User },
-  { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
 /**
- * Compact mobile-style navigation bar, fixed to the bottom-center of the
- * screen (floating pill). Replaces the old top header — intentionally small:
- * icon + 10px label per destination, ~52px tall total.
+ * Compact mobile island dock. Desktop uses the vertical ActivityBar instead, so
+ * this only renders below `md`. It is one frosted island: the destinations share
+ * the island width equally (fluid from 320px up, with the admin-only AI item
+ * included), a hairline divider, then the labelled primary action. Below 400px
+ * — or with six destinations — only the active destination keeps its text label
+ * (see dock.css). Settings is reached from the titlebar account pill → Profile →
+ * Settings (or `Mod+,`) so the island stays small.
  */
 export function BottomBar({ activeRoute, onNavigate, onOpenComposer }: BottomBarProps) {
   const { user } = useAuth();
 
   const canWrite = canManagePosts(user);
   const admin = isAdmin(user);
-  // AI Tutor is an admin-only surface; managers keep CRUD on posts only.
-  const visibleNavItems = NAV_ITEMS.filter((item) => {
-    if (item.id === 'ai') return admin;
-    if (item.id === 'settings') return Boolean(user);
-    return true;
-  });
+  const visibleNavItems = NAV_ITEMS.filter((item) => (item.id === 'ai' ? admin : true));
 
   const handlePrimaryAction = () => {
     if (canWrite) {
@@ -46,73 +54,56 @@ export function BottomBar({ activeRoute, onNavigate, onOpenComposer }: BottomBar
     } else if (!user) {
       onNavigate('auth');
     } else {
-      // Readers have no AI access; send them to the profile/library instead.
       onNavigate('profile');
     }
   };
 
-  const primaryActionLabel = canWrite
-    ? 'Write Post'
-    : user
-    ? 'My Library'
-    : 'Sign In';
+  const primaryActionLabel = canWrite ? 'Write post' : user ? 'My library' : 'Sign in';
+  const primaryActionShortLabel = canWrite ? 'Write' : user ? 'Library' : 'Sign in';
   const PrimaryActionIcon = canWrite ? FilePlus2 : user ? User : LogIn;
 
   return (
-    <nav
-      aria-label="Primary navigation"
-      className="fixed left-1/2 z-40 -translate-x-1/2"
-      style={{ bottom: 'max(12px, env(safe-area-inset-bottom))' }}
-    >
-      <div
-        className="flex max-w-[calc(100vw-1rem)] items-stretch gap-1 rounded-full border px-1.5 py-1.5 shadow-lg backdrop-blur-md"
-        style={{
-          backgroundColor: 'color-mix(in srgb, var(--bg-surface) 92%, transparent)',
-          borderColor: 'var(--border-hairline)',
-          boxShadow: '0 8px 28px rgba(0, 0, 0, 0.12)',
-        }}
-      >
-        {visibleNavItems.map((item) => {
-          const Icon = item.icon;
-          const isActive = activeRoute === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              title={item.label}
-              aria-label={item.label}
-              aria-current={isActive ? 'page' : undefined}
-              onClick={() => onNavigate(item.id)}
-              className="flex min-w-[52px] cursor-pointer flex-col items-center justify-center gap-0.5 rounded-full px-2 py-1.5 whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2"
-              style={{
-                backgroundColor: isActive ? 'var(--bg-muted)' : 'transparent',
-                color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)',
-              }}
-            >
-              <Icon className="h-5 w-5" />
-              <span className="text-[10px] leading-tight font-medium">{item.label}</span>
-            </button>
-          );
-        })}
+    <nav aria-label="Primary navigation" className="dock-root">
+      <div className="dock-island" data-dense={visibleNavItems.length > 5}>
+        <div className="dock-group" role="group" aria-label="Destinations">
+          {visibleNavItems.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeRoute === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                title={item.label}
+                aria-label={item.label}
+                aria-current={isActive ? 'page' : undefined}
+                data-active={isActive}
+                onClick={() => onNavigate(item.id)}
+                className="dock-item"
+              >
+                <Icon aria-hidden="true" />
+                <span className="dock-label" aria-hidden="true">
+                  {item.label}
+                </span>
+              </button>
+            );
+          })}
+        </div>
 
-        <span
-          aria-hidden="true"
-          className="mx-0.5 w-px shrink-0"
-          style={{ backgroundColor: 'var(--border-hairline)' }}
-        />
+        <span className="dock-divider" aria-hidden="true" />
 
         <button
           type="button"
           title={primaryActionLabel}
           aria-label={primaryActionLabel}
+          aria-current={!canWrite && !user && activeRoute === 'auth' ? 'page' : undefined}
+          data-active={!canWrite && !user && activeRoute === 'auth'}
           onClick={handlePrimaryAction}
-          className="flex h-10 w-10 shrink-0 cursor-pointer items-center justify-center self-center rounded-full transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-offset-2"
-          style={{
-            backgroundColor: 'var(--accent-ink)',
-            color: 'var(--text-inverse)',
-          }}
+          className="dock-primary"
         >
-          <PrimaryActionIcon className="h-[18px] w-[18px]" />
+          <PrimaryActionIcon aria-hidden="true" />
+          <span className="dock-primary-label" aria-hidden="true">
+            {primaryActionShortLabel}
+          </span>
         </button>
       </div>
     </nav>

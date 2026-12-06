@@ -24,6 +24,16 @@
   --status-success: #047857;
   --status-error: #DC2626;
   --reader-scale: 1;
+  /* Shared 5px corner radius for all app chrome (titlebar, activity bar, island dock). */
+  --chrome-radius: 5px;
+}
+
+/* Exactly one password-reveal eye: suppress the native Edge/WebView2 eye
+   (::selection-free `::-ms-reveal`) and clear control so the custom toggle
+   in PasswordInput is the only one ever rendered. */
+.password-input::-ms-reveal,
+.password-input::-ms-clear {
+  display: none;
 }
 
 [data-theme="warm"] {
@@ -68,6 +78,14 @@ html {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   scroll-behavior: smooth;
+  /* Reserve the scrollbar gutter permanently: the layout never shifts
+     sideways when a scrollbar appears/disappears (no whole-window shake). */
+  scrollbar-gutter: stable;
+  /* Touchpad/mouse-wheel scrolling must never drag the whole window
+     sideways or rubber-band the chrome: horizontal overflow is clipped
+     and overscroll bounce/chaining is disabled. */
+  overflow-x: clip;
+  overscroll-behavior: none;
 }
 
 body {
@@ -75,6 +93,9 @@ body {
   color: var(--text-primary);
   margin: 0;
   min-height: 100vh;
+  /* Clip (not hidden) blocks horizontal rubber-band/overflow movement from
+     touchpads without creating a scroll container that breaks sticky bars. */
+  overflow-x: clip;
   transition: background-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
     color 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }

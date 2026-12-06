@@ -5,6 +5,8 @@ import type {
   ManagedUser,
   Post,
   PostInput,
+  ProductType,
+  StoreSort,
   SystemStatus,
   UserProfile,
   UserRole,
@@ -115,6 +117,8 @@ export const api = {
     cursor?: string | null;
     limit?: number;
     includePrivate?: boolean;
+    productType?: ProductType | 'all';
+    sort?: StoreSort;
   }): Promise<{ posts: Post[]; hasMore: boolean; nextCursor: string | null }> {
     const qs = new URLSearchParams();
     if (params.category && params.category !== 'All') qs.set('category', params.category);
@@ -122,6 +126,8 @@ export const api = {
     if (params.cursor) qs.set('cursor', params.cursor);
     if (params.limit) qs.set('limit', String(params.limit));
     if (params.includePrivate) qs.set('includePrivate', 'true');
+    if (params.productType && params.productType !== 'all') qs.set('type', params.productType);
+    if (params.sort && params.sort !== 'newest') qs.set('sort', params.sort);
     const queryStr = qs.toString();
     return request(`/api/posts${queryStr ? `?${queryStr}` : ''}`);
   },

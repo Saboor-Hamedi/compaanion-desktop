@@ -8,6 +8,7 @@ import {
   stripMarkdownExcerpt,
   timeAgo,
 } from '../../utils/format.ts';
+import { productTypeMeta } from '../../utils/products.ts';
 import { extractYouTubeId } from '../../utils/youtube.ts';
 import { CoverMedia } from '../ui/CoverMedia.tsx';
 
@@ -30,6 +31,7 @@ export function PostCard({
   onToggleBookmark,
   onShare,
 }: PostCardProps) {
+  const typeMeta = productTypeMeta(post.productType);
   const isPaidLocked = post.price > 0 && !post.hasPurchased;
   const hasVideo = Boolean(extractYouTubeId(post.youtubeUrl));
   const readTime = estimateReadingTime(post.content);
@@ -63,8 +65,16 @@ export function PostCard({
               style={{ color: 'var(--text-secondary)' }}
             >
               <span style={{ color: 'var(--accent-brand)' }}>{post.category || 'Editorial'}</span>
+              {post.productType !== 'article' && (
+                <span
+                  className="rounded-full border px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide"
+                  style={{ borderColor: 'var(--border-hairline)', color: typeMeta.accent }}
+                >
+                  {typeMeta.label}
+                </span>
+              )}
               <span aria-hidden="true">·</span>
-              <span>{readTime}</span>
+              <span>{post.productType === 'game' ? 'Interactive' : readTime}</span>
               <span aria-hidden="true">·</span>
               <span className="font-mono tabular-nums">{formatPrice(post.price)}</span>
               {hasVideo && (
@@ -174,8 +184,16 @@ export function PostCard({
             <span className="font-medium" style={{ color: 'var(--accent-brand)' }}>
               {post.category || 'Post'}
             </span>
+            {post.productType !== 'article' && (
+              <span
+                className="rounded-full border px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide"
+                style={{ borderColor: 'var(--border-hairline)', color: typeMeta.accent }}
+              >
+                {typeMeta.label}
+              </span>
+            )}
             <span aria-hidden="true">·</span>
-            <span>{readTime}</span>
+            <span>{post.productType === 'game' ? 'Interactive' : readTime}</span>
             {post.price > 0 && (
               <>
                 <span aria-hidden="true">·</span>

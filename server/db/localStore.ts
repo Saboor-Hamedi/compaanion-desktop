@@ -1,5 +1,10 @@
 import crypto from 'node:crypto';
-import type { PostStatus, UserRole } from '../../src/types/index.ts';
+import type {
+  PostStatus,
+  ProductMetadata,
+  ProductType,
+  UserRole,
+} from '../../src/types/index.ts';
 
 export interface StoredProfile {
   id: string;
@@ -28,6 +33,9 @@ export interface StoredPost {
   likes_count: number;
   category: string | null;
   thumbnail_style: string | null;
+  product_type?: ProductType;
+  preview?: string | null;
+  metadata?: ProductMetadata;
   created_at: string;
   updated_at: string;
 }

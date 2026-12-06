@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { CommandPalette } from './components/desktop/CommandPalette.tsx';
-import { DesktopTitleBar } from './components/desktop/DesktopTitleBar.tsx';
 import { UpdatePromptModal } from './components/desktop/UpdatePromptModal.tsx';
+import { ActivityBar } from './components/layout/ActivityBar.tsx';
 import { BottomBar, type NavRoute } from './components/layout/BottomBar.tsx';
+import { Titlebar } from './components/titlebar/Titlebar.tsx';
 import { PayPalCheckoutModal } from './components/payments/PayPalCheckoutModal.tsx';
 import { PostCreatorModal } from './components/posts/PostCreatorModal.tsx';
 import { PostDetailView } from './components/posts/PostDetailView.tsx';
@@ -13,6 +14,7 @@ import { FeedView } from './components/views/FeedView.tsx';
 import { LessonsView } from './components/views/LessonsView.tsx';
 import { ProfileView } from './components/views/ProfileView.tsx';
 import { SettingsView } from './components/views/SettingsView.tsx';
+import { StoreView } from './components/views/StoreView.tsx';
 import { AuthProvider, useAuth } from './context/AuthContext.tsx';
 import { NotificationProvider, useNotifications } from './context/NotificationContext.tsx';
 import { ThemeProvider, useTheme } from './context/ThemeContext.tsx';
@@ -31,6 +33,7 @@ import {
 } from './services/desktop.ts';
 import type { Post, ReadingTheme } from './types/index.ts';
 import { loadBookmarkedPostIds, toggleBookmarkPostId } from './utils/posts.ts';
+import type { StoreFilter } from './utils/products.ts';
 import { canManagePosts, isAdmin } from './utils/roles.ts';
 
 const THEME_CYCLE: ReadingTheme[] = ['paper', 'warm', 'night'];
@@ -49,6 +52,7 @@ function CompanionShell() {
   const [hasMore, setHasMore] = useState(false);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [activeCategory, setActiveCategory] = useState('All');
+  const [storeFilter, setStoreFilter] = useState<StoreFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [bookmarkedIds, setBookmarkedIds] = useState<string[]>(loadBookmarkedPostIds);
 
@@ -158,6 +162,8 @@ function CompanionShell() {
   useEffect(() => {
     const title = selectedPost
       ? `${selectedPost.title} — Companion`
+      : route === 'store'
+      ? 'Store — Companion'
       : route === 'lessons'
       ? 'Lessons — Companion'
       : route === 'ai'
@@ -244,6 +250,32 @@ function CompanionShell() {
     setThemeMode(THEME_CYCLE[nextIdx]);
   }, [mode, setThemeMode]);
 
+  const handleFeedCategory = useCallback((category: string) => {
+    setSelectedPost(null);
+    setActiveCategory(category);
+  }, []);
+
+  const handleStoreFilter = useCallback((filter: StoreFilter) => {
+    setSelectedPost(null);
+    setStoreFilter(filter);
+  }, []);
+
+  const sectionLabel = selectedPost
+    ? 'Reading'
+    : route === 'store'
+    ? 'The Store'
+    : route === 'lessons'
+    ? 'Interactive Lessons'
+    : route === 'ai'
+    ? 'AI Reading Tutor'
+    : route === 'profile'
+    ? 'Profile & Library'
+    : route === 'settings'
+    ? 'Settings'
+    : route === 'auth'
+    ? 'Sign In'
+    : 'Editorial Feed';
+
   const openComposerIfAllowed = useCallback(() => {
     if (canManagePosts(user)) {
       setEditingPost(null);
@@ -286,11 +318,14 @@ function CompanionShell() {
         navigate('feed');
       } else if (key === '2') {
         e.preventDefault();
-        navigate('lessons');
+        navigate('store');
       } else if (key === '3') {
         e.preventDefault();
-        navigate('ai');
+        navigate('lessons');
       } else if (key === '4') {
+        e.preventDefault();
+        navigate('ai');
+      } else if (key === '5') {
         e.preventDefault();
         navigate('profile');
       } else if (key === ',') {
@@ -318,6 +353,7 @@ function CompanionShell() {
       onNavigate: (next) => {
         if (
           next === 'feed' ||
+          next === 'store' ||
           next === 'lessons' ||
           next === 'ai' ||
           next === 'profile' ||
@@ -352,7 +388,9 @@ function CompanionShell() {
 
   const openPost = async (post: Post) => {
     setSelectedPost(post);
-    setRoute('feed');
+    // Detail view is shared by the feed and the store; keep the user in the
+    // section they opened the product from.
+    setRoute((prev) => (prev === 'store' ? 'store' : 'feed'));
     window.scrollTo({ top: 0, behavior: 'smooth' });
     try {
       const fresh = await api.getPost(post.id);
@@ -434,25 +472,57 @@ function CompanionShell() {
     }
   };
 
-  const handleUnlocked = (postId: string) => {
+  const handleUnlocked = async (postId: string) => {
     setPosts((prev) => prev.map((p) => (p.id === postId ? { ...p, hasPurchased: true } : p)));
     setSelectedPost((prev) => (prev && prev.id === postId ? { ...prev, hasPurchased: true } : prev));
+    // The server withheld the body while locked, so re-fetch to receive the
+    // full content the buyer just paid for.
+    try {
+      const fresh = await api.getPost(postId);
+      setPosts((prev) => prev.map((p) => (p.id === postId ? fresh : p)));
+      setSelectedPost((prev) => (prev && prev.id === postId ? fresh : prev));
+    } catch {
+      // Keep the optimistic "purchased" flag; content reloads on next open.
+    }
   };
 
   return (
     <div className="flex min-h-screen flex-col">
-      <DesktopTitleBar
+      <Titlebar
         platform={desktopEnv.platform}
-        title={selectedPost ? `${selectedPost.title} — Companion` : 'Companion'}
+        section={sectionLabel}
+        theme={mode}
+        modifierKey={desktopEnv.modifierKey}
         pendingUpdate={pendingUpdate}
+        onCycleTheme={cycleTheme}
+        onOpenSearch={() => setCommandPaletteOpen(true)}
         onOpenUpdatePrompt={() => setUpdatePromptVisible(true)}
       />
 
-      <main className="flex-1">
-        {route === 'feed' && selectedPost ? (
+      {/* 35px spacer for the fixed titlebar overlay: content starts below
+          the bar and scrolls underneath it. */}
+      <div aria-hidden="true" className="h-[var(--titlebar-h)] shrink-0" />
+
+      {/* md: sidebar clears the fixed 35px activity strip (parallel chrome) */}
+      <div className="flex min-h-0 flex-1 md:ml-[var(--activitybar-w)]">
+        <ActivityBar
+          activeRoute={route}
+          onNavigate={navigate}
+          onOpenComposer={openComposerIfAllowed}
+          feedCategory={activeCategory}
+          onFeedCategory={handleFeedCategory}
+          storeFilter={storeFilter}
+          onStoreFilter={handleStoreFilter}
+          platform={desktopEnv.platform}
+        />
+
+        <div className="flex min-w-0 flex-1 flex-col">
+          <main className="flex-1">
+        {(route === 'feed' || route === 'store') && selectedPost ? (
           <PostDetailView
             post={selectedPost}
             isBookmarked={bookmarkedIds.includes(selectedPost.id)}
+            backLabel={route === 'store' ? 'Back to Store' : 'Back to Feed'}
             onBack={() => setSelectedPost(null)}
             onToggleLike={handleToggleLike}
             onToggleBookmark={handleToggleBookmark}
@@ -477,9 +547,23 @@ function CompanionShell() {
             activeCategory={activeCategory}
             searchQuery={searchQuery}
             bookmarkedIds={bookmarkedIds}
-            onCategoryChange={(cat) => setActiveCategory(cat)}
+            onCategoryChange={handleFeedCategory}
             onSearchSubmit={(q) => setSearchQuery(q)}
             onLoadMore={() => fetchFeed({ cursor: nextCursor, append: true })}
+            onOpenPost={openPost}
+            onToggleLike={handleToggleLike}
+            onToggleBookmark={handleToggleBookmark}
+            onShare={handleShare}
+            onOpenComposer={() => {
+              setEditingPost(null);
+              setComposerOpen(true);
+            }}
+          />
+        ) : route === 'store' ? (
+          <StoreView
+            filter={storeFilter}
+            onFilterChange={handleStoreFilter}
+            bookmarkedIds={bookmarkedIds}
             onOpenPost={openPost}
             onToggleLike={handleToggleLike}
             onToggleBookmark={handleToggleBookmark}
@@ -518,6 +602,10 @@ function CompanionShell() {
         )}
       </main>
 
+      {/* No footer on the AI chat route: it is a full-height chat surface
+          whose composer stays pinned to the bottom, with nothing below it. */}
+      {route !== 'ai' && (
+        <>
       <footer
         className="mt-16 border-t py-8"
         style={{
@@ -532,6 +620,9 @@ function CompanionShell() {
           <div className="flex flex-wrap items-center gap-5">
             <button type="button" onClick={() => navigate('feed')} className="cursor-pointer hover:underline">
               Feed
+            </button>
+            <button type="button" onClick={() => navigate('store')} className="cursor-pointer hover:underline">
+              Store
             </button>
             <button type="button" onClick={() => navigate('lessons')} className="cursor-pointer hover:underline">
               Lessons
@@ -558,8 +649,12 @@ function CompanionShell() {
         </div>
       </footer>
 
-      {/* Space so the fixed bottom bar never covers the footer at page end */}
-      <div aria-hidden="true" className="h-20 shrink-0" />
+          {/* Space so the mobile dock never covers the footer at page end */}
+          <div aria-hidden="true" className="h-24 shrink-0 md:hidden" />
+        </>
+      )}
+        </div>
+      </div>
 
       <BottomBar
         activeRoute={route}

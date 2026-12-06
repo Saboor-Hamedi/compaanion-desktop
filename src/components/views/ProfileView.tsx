@@ -49,7 +49,7 @@ export function ProfileView({
     <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6 lg:py-10">
       {/* Identity Card */}
       <section
-        className="flex flex-col justify-between gap-6 rounded-xl border p-6 sm:flex-row sm:items-center sm:p-8"
+        className="flex flex-col justify-between gap-5 rounded-xl border p-5 sm:flex-row sm:items-center sm:p-6"
         style={{
           backgroundColor: 'var(--bg-surface)',
           borderColor: 'var(--border-hairline)',
@@ -61,12 +61,12 @@ export function ProfileView({
               src={user.avatarUrl}
               alt={user.fullName}
               referrerPolicy="no-referrer"
-              className="h-16 w-16 rounded-full border object-cover"
+              className="h-14 w-14 rounded-full border object-cover"
               style={{ borderColor: 'var(--border-hairline)' }}
             />
           ) : (
             <div
-              className="flex h-16 w-16 items-center justify-center rounded-full border font-serif text-xl font-semibold"
+              className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full border font-serif text-lg font-semibold"
               style={{
                 backgroundColor: 'var(--bg-muted)',
                 borderColor: 'var(--border-hairline)',
@@ -77,53 +77,69 @@ export function ProfileView({
             </div>
           )}
 
-          <div>
-            <h1 className="font-serif text-2xl font-semibold" style={{ color: 'var(--text-primary)' }}>
-              {user ? user.fullName : 'Guest Reader'}
-            </h1>
-            <p className="mt-0.5 text-sm" style={{ color: 'var(--text-secondary)' }}>
-              {user ? (
-                <>
-                  <span>{user.email}</span>
-                  <span className="mx-2" aria-hidden="true">·</span>
-                  <span className="font-semibold" style={{ color: 'var(--accent-brand)' }}>
-                    {ROLE_META[user.role].label}
-                  </span>
-                </>
-              ) : (
-                'Sign in to sync likes, PayPal purchases, search history, and profile preferences.'
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h1
+                className="font-serif text-xl font-semibold sm:text-2xl"
+                style={{ color: 'var(--text-primary)' }}
+              >
+                {user ? user.fullName : 'Guest Reader'}
+              </h1>
+              {user && (
+                <span
+                  className="rounded-full border px-2 py-0.5 text-[10px] font-semibold tracking-[0.1em] uppercase"
+                  style={{
+                    borderColor: 'color-mix(in srgb, var(--accent-brand) 35%, var(--border-hairline))',
+                    color: 'var(--accent-brand)',
+                  }}
+                >
+                  {ROLE_META[user.role].label}
+                </span>
               )}
+            </div>
+            <p className="mt-1 truncate text-xs sm:text-sm" style={{ color: 'var(--text-secondary)' }}>
+              {user
+                ? user.email
+                : 'Sign in to sync likes, PayPal purchases, search history, and profile preferences.'}
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex items-center gap-1.5">
           {user ? (
             <>
               <button
                 type="button"
                 onClick={onNavigateSettings}
-                className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-md border px-4 text-xs font-semibold transition-opacity hover:opacity-80"
-                style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-primary)' }}
+                title="Settings"
+                aria-label="Settings"
+                className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border transition-colors hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-1"
+                style={{
+                  borderColor: 'var(--border-hairline)',
+                  color: 'var(--text-secondary)',
+                }}
               >
-                <Settings className="h-3.5 w-3.5" />
-                <span>Settings</span>
+                <Settings className="h-4 w-4" />
               </button>
               <button
                 type="button"
                 onClick={logout}
-                className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-md border px-4 text-xs font-semibold transition-opacity hover:opacity-80"
-                style={{ borderColor: 'var(--border-hairline)', color: 'var(--status-error)' }}
+                title="Sign out"
+                aria-label="Sign out"
+                className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border transition-colors hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-1"
+                style={{
+                  borderColor: 'var(--border-hairline)',
+                  color: 'var(--status-error)',
+                }}
               >
-                <LogOut className="h-3.5 w-3.5" />
-                <span>Sign Out</span>
+                <LogOut className="h-4 w-4" />
               </button>
             </>
           ) : (
             <button
               type="button"
               onClick={onNavigateAuth}
-              className="cursor-pointer rounded-md px-5 py-2.5 text-xs font-semibold transition-opacity hover:opacity-90"
+              className="cursor-pointer rounded-md px-4 py-2 text-xs font-semibold transition-opacity hover:opacity-90"
               style={{ backgroundColor: 'var(--accent-ink)', color: 'var(--text-inverse)' }}
             >
               Sign In or Create Account

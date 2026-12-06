@@ -5,12 +5,14 @@ import {
   Edit3,
   Heart,
   Lock,
+  PlayCircle,
   Share2,
   Trash2,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.tsx';
 import type { Post } from '../../types/index.ts';
 import { estimateReadingTime, formatCount, formatPrice, timeAgo } from '../../utils/format.ts';
+import { isProductLocked, productTypeMeta } from '../../utils/products.ts';
 import { canManagePosts } from '../../utils/roles.ts';
 import { ConfirmModal } from '../ui/ConfirmModal.tsx';
 import { CoverMedia } from '../ui/CoverMedia.tsx';
@@ -21,6 +23,7 @@ import { YouTubeEmbed } from './YouTubeEmbed.tsx';
 interface PostDetailViewProps {
   post: Post;
   isBookmarked: boolean;
+  backLabel?: string;
   onBack: () => void;
   onToggleLike: (post: Post) => void;
   onToggleBookmark: (post: Post) => void;
@@ -34,6 +37,7 @@ interface PostDetailViewProps {
 export function PostDetailView({
   post,
   isBookmarked,
+  backLabel = 'Back to Feed',
   onBack,
   onToggleLike,
   onToggleBookmark,
@@ -49,10 +53,28 @@ export function PostDetailView({
 
   const canModify = canManagePosts(user);
 
-  const isLocked =
-    post.price > 0 && !post.hasPurchased && !canModify;
+  // The server withholds locked bodies (`isPreview`), so this flag and the API
+  // can never disagree. Managers/authors always receive the full body.
+  const isLocked = isProductLocked(post) && !canModify;
+  const typeMeta = productTypeMeta(post.productType);
 
-  const previewParagraphs = post.content.split(/\n{2,}/).slice(0, 2).join('\n\n');
+  const previewParagraphs = isLocked
+    ? post.content
+    : post.content.split(/\n{2,}/).slice(0, 2).join('\n\n');
+
+  const unlockCta =
+    post.productType === 'game'
+      ? 'Unlock this game'
+      : post.productType === 'lesson'
+      ? 'Unlock this lesson pack'
+      : 'Continue reading this premium edition';
+
+  const unlockBody =
+    post.productType === 'game'
+      ? 'Unlock the full game, all levels, and future updates with a one-time PayPal payment of '
+      : post.productType === 'lesson'
+      ? 'Unlock the complete lesson pack, exercises, and companion media with a one-time PayPal payment of '
+      : 'Unlock the complete monograph, audio narration, and companion video with a one-time PayPal payment of ';
 
   const handleConfirmDelete = async () => {
     setDeleting(true);
@@ -74,7 +96,7 @@ export function PostDetailView({
           style={{ color: 'var(--text-secondary)' }}
         >
           <ArrowLeft className="h-4 w-4" />
-          <span>Back to Feed</span>
+          <span>{backLabel}</span>
         </button>
 
         <div className="flex items-center gap-2">
@@ -115,8 +137,19 @@ export function PostDetailView({
           style={{ color: 'var(--text-secondary)' }}
         >
           <span style={{ color: 'var(--accent-brand)' }}>{post.category || 'Editorial'}</span>
+          {post.productType !== 'article' && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span
+                className="rounded-full border px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide"
+                style={{ borderColor: 'var(--border-hairline)', color: typeMeta.accent }}
+              >
+                {typeMeta.label}
+              </span>
+            </>
+          )}
           <span aria-hidden="true">·</span>
-          <span>{estimateReadingTime(post.content)}</span>
+          <span>{post.productType === 'game' ? 'Interactive' : estimateReadingTime(post.content)}</span>
           <span aria-hidden="true">·</span>
           <span className="font-mono tabular-nums">
             {post.price > 0
@@ -209,6 +242,19 @@ export function PostDetailView({
         <YouTubeEmbed url={post.youtubeUrl} title={post.title} />
       )}
 
+      {!isLocked && post.productType === 'game' && post.metadata?.gameUrl && (
+        <a
+          href={String(post.metadata.gameUrl)}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="mt-6 inline-flex items-center gap-2 rounded-md px-5 py-3 text-sm font-semibold text-white transition-opacity hover:opacity-90"
+          style={{ backgroundColor: typeMeta.accent }}
+        >
+          <PlayCircle className="h-4 w-4" />
+          <span>Play {post.title}</span>
+        </a>
+      )}
+
       <div className="mt-8">
         {isLocked ? (
           <div>
@@ -239,13 +285,13 @@ export function PostDetailView({
                 className="mt-3 font-serif text-2xl font-semibold"
                 style={{ color: 'var(--text-primary)' }}
               >
-                Continue reading this premium edition
+                {unlockCta}
               </h2>
               <p
                 className="mx-auto mt-2 max-w-md text-sm leading-relaxed"
                 style={{ color: 'var(--text-secondary)' }}
               >
-                Unlock the complete monograph, audio narration, and companion video with a one-time PayPal payment of{' '}
+                {unlockBody}
                 <strong className="font-mono" style={{ color: 'var(--text-primary)' }}>
                   {formatPrice(post.price)} USD
                 </strong>

@@ -21,6 +21,9 @@ crate-type = ["rlib"]
 # Capped below 2.8: tauri 2.13+ / tauri-build 2.8+ require rustc 1.92,
 # but this project builds with rustc 1.91.1. Loosen after upgrading rustc.
 tauri-build = { version = "~2.7.6", features = [] }
+# Used directly so the Windows app manifest is linked into unit-test binaries
+# as well as the app binary (Common Controls v6 / TaskDialogIndirect).
+embed-resource = "3"
 
 [dependencies]
 # Capped below 2.13 for the same rustc 1.91.1 reason as tauri-build above.

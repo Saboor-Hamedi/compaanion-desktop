@@ -3,8 +3,6 @@ import {
   BarChart3,
   Check,
   Database,
-  Eye,
-  EyeOff,
   FileText,
   Keyboard,
   Lock,
@@ -32,6 +30,7 @@ import type {
 import { formatCount, formatPrice, timeAgo } from '../../utils/format.ts';
 import { isAdmin, ROLE_META } from '../../utils/roles.ts';
 import { ConfirmModal } from '../ui/ConfirmModal.tsx';
+import { PasswordInput } from '../ui/PasswordInput.tsx';
 
 export type SettingsTab =
   | 'appearance'
@@ -123,7 +122,6 @@ export function SettingsView({
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [showPasswords, setShowPasswords] = useState(false);
   const [savingPassword, setSavingPassword] = useState(false);
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [deletingAccount, setDeletingAccount] = useState(false);
@@ -668,20 +666,9 @@ export function SettingsView({
                   borderColor: 'var(--border-hairline)',
                 }}
               >
-                <div className="flex items-center justify-between">
-                  <h2 className="font-serif text-xl font-semibold" style={{ color: 'var(--text-primary)' }}>
-                    Change Password
-                  </h2>
-                  <button
-                    type="button"
-                    onClick={() => setShowPasswords((v) => !v)}
-                    className="inline-flex cursor-pointer items-center gap-1 text-xs font-medium"
-                    style={{ color: 'var(--text-secondary)' }}
-                  >
-                    {showPasswords ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                    <span>{showPasswords ? 'Hide' : 'Show'}</span>
-                  </button>
-                </div>
+                <h2 className="font-serif text-xl font-semibold" style={{ color: 'var(--text-primary)' }}>
+                  Change Password
+                </h2>
 
                 {!user ? (
                   <div className="mt-4">
@@ -700,40 +687,46 @@ export function SettingsView({
                 ) : (
                   <form onSubmit={handleChangePassword} className="mt-5 max-w-md space-y-4">
                     <div>
-                      <label className="block text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                      <label
+                        htmlFor="settings-current-password"
+                        className="block text-xs font-semibold"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
                         Current Password
                       </label>
-                      <input
-                        type={showPasswords ? 'text' : 'password'}
-                        required
-                        value={currentPassword}
-                        onChange={(e) => setCurrentPassword(e.target.value)}
-                        className="mt-1.5 w-full rounded-md border px-3.5 py-2.5 text-sm outline-none"
-                        style={{
-                          backgroundColor: 'var(--bg-canvas)',
-                          borderColor: 'var(--border-hairline)',
-                          color: 'var(--text-primary)',
-                        }}
-                      />
+                      <div className="mt-1.5">
+                        <PasswordInput
+                          id="settings-current-password"
+                          label="Current password"
+                          required
+                          autoComplete="current-password"
+                          value={currentPassword}
+                          onChange={setCurrentPassword}
+                          disabled={savingPassword}
+                        />
+                      </div>
                     </div>
 
                     <div>
-                      <label className="block text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                      <label
+                        htmlFor="settings-new-password"
+                        className="block text-xs font-semibold"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
                         New Password
                       </label>
-                      <input
-                        type={showPasswords ? 'text' : 'password'}
-                        required
-                        minLength={8}
-                        value={newPassword}
-                        onChange={(e) => setNewPassword(e.target.value)}
-                        className="mt-1.5 w-full rounded-md border px-3.5 py-2.5 text-sm outline-none"
-                        style={{
-                          backgroundColor: 'var(--bg-canvas)',
-                          borderColor: 'var(--border-hairline)',
-                          color: 'var(--text-primary)',
-                        }}
-                      />
+                      <div className="mt-1.5">
+                        <PasswordInput
+                          id="settings-new-password"
+                          label="New password"
+                          required
+                          minLength={8}
+                          autoComplete="new-password"
+                          value={newPassword}
+                          onChange={setNewPassword}
+                          disabled={savingPassword}
+                        />
+                      </div>
                       {newPassword.length > 0 && (
                         <div className="mt-2 flex items-center gap-2 text-xs">
                           <div className="flex flex-1 gap-1">
@@ -766,21 +759,24 @@ export function SettingsView({
                     </div>
 
                     <div>
-                      <label className="block text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                      <label
+                        htmlFor="settings-confirm-password"
+                        className="block text-xs font-semibold"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
                         Confirm New Password
                       </label>
-                      <input
-                        type={showPasswords ? 'text' : 'password'}
-                        required
-                        value={confirmPassword}
-                        onChange={(e) => setConfirmPassword(e.target.value)}
-                        className="mt-1.5 w-full rounded-md border px-3.5 py-2.5 text-sm outline-none"
-                        style={{
-                          backgroundColor: 'var(--bg-canvas)',
-                          borderColor: 'var(--border-hairline)',
-                          color: 'var(--text-primary)',
-                        }}
-                      />
+                      <div className="mt-1.5">
+                        <PasswordInput
+                          id="settings-confirm-password"
+                          label="Confirm new password"
+                          required
+                          autoComplete="new-password"
+                          value={confirmPassword}
+                          onChange={setConfirmPassword}
+                          disabled={savingPassword}
+                        />
+                      </div>
                     </div>
 
                     <button

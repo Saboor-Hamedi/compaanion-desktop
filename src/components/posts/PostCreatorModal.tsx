@@ -1,12 +1,21 @@
 import React, { useEffect, useState } from 'react';
-import { Eye, Sparkles, Upload, Video, X } from 'lucide-react';
+import { Eye, Gamepad2, GraduationCap, FileText, Sparkles, Upload, Video, X } from 'lucide-react';
 import { useNotifications } from '../../context/NotificationContext.tsx';
+import { useAuth } from '../../context/AuthContext.tsx';
 import { api } from '../../services/api.ts';
-import type { Post, PostInput, PostStatus, PostTone } from '../../types/index.ts';
+import type { Post, PostInput, PostStatus, PostTone, ProductType } from '../../types/index.ts';
 import { POST_CATEGORIES, POST_TONES, THUMBNAIL_STYLES } from '../../utils/posts.ts';
+import { PRODUCT_TYPE_META, PRODUCT_TYPE_ORDER } from '../../utils/products.ts';
+import { isAdmin } from '../../utils/roles.ts';
 import { extractYouTubeId } from '../../utils/youtube.ts';
 import { MarkdownContent } from '../ui/MarkdownContent.tsx';
 import { YouTubeEmbed } from './YouTubeEmbed.tsx';
+
+const PRODUCT_TYPE_ICONS: Record<ProductType, React.ComponentType<{ className?: string }>> = {
+  article: FileText,
+  lesson: GraduationCap,
+  game: Gamepad2,
+};
 
 interface PostCreatorModalProps {
   open: boolean;
@@ -22,6 +31,9 @@ export function PostCreatorModal({
   onSaved,
 }: PostCreatorModalProps) {
   const { notify } = useNotifications();
+  const { user } = useAuth();
+  // AI is an admin-only privilege; managers publish manually.
+  const canUseAi = isAdmin(user);
 
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
@@ -34,6 +46,9 @@ export function PostCreatorModal({
   const [isFeatured, setIsFeatured] = useState(false);
   const [isPaid, setIsPaid] = useState(false);
   const [price, setPrice] = useState('4.99');
+  const [productType, setProductType] = useState<ProductType>('article');
+  const [preview, setPreview] = useState('');
+  const [gameUrl, setGameUrl] = useState('');
 
   const [showAiDrawer, setShowAiDrawer] = useState(false);
   const [aiPrompt, setAiPrompt] = useState('');
@@ -60,6 +75,11 @@ export function PostCreatorModal({
       setIsPaid(initialPost.price > 0);
       setPrice(initialPost.price > 0 ? initialPost.price.toFixed(2) : '4.99');
       setAiPrompt(initialPost.prompt || '');
+      setProductType(initialPost.productType || 'article');
+      setPreview(initialPost.preview || '');
+      setGameUrl(
+        typeof initialPost.metadata?.gameUrl === 'string' ? initialPost.metadata.gameUrl : ''
+      );
     } else {
       setTitle('');
       setContent('');
@@ -73,6 +93,9 @@ export function PostCreatorModal({
       setIsPaid(false);
       setPrice('4.99');
       setAiPrompt('');
+      setProductType('article');
+      setPreview('');
+      setGameUrl('');
     }
   }, [open, initialPost]);
 
@@ -139,6 +162,9 @@ export function PostCreatorModal({
         status,
         price: parsedPrice,
         isFeatured,
+        productType,
+        preview: preview.trim() || undefined,
+        metadata: gameUrl.trim() ? { gameUrl: gameUrl.trim() } : undefined,
       };
 
       const res = initialPost
@@ -146,7 +172,11 @@ export function PostCreatorModal({
         : await api.createPost(payload);
 
       notify(
-        initialPost ? 'Post updated' : 'Post published',
+        initialPost
+          ? 'Product updated'
+          : productType === 'article'
+          ? 'Article published'
+          : 'Product published',
         `"${res.post.title}" has been saved.`,
         'success'
       );
@@ -188,25 +218,27 @@ export function PostCreatorModal({
               className="font-serif text-xl font-semibold"
               style={{ color: 'var(--text-primary)' }}
             >
-              {initialPost ? 'Edit Publication' : 'Compose New Edition'}
+              {initialPost ? 'Edit Product' : 'Publish to the Store'}
             </h2>
             <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-              Supports Markdown, YouTube lectures, cover imagery, and PayPal paywall pricing.
+              Articles, lesson packs, and games share one catalogue, paywall, and library.
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setShowAiDrawer((v) => !v)}
-              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border px-3 text-xs font-semibold transition-opacity hover:opacity-80"
-              style={{
-                borderColor: showAiDrawer ? 'var(--accent-brand)' : 'var(--border-hairline)',
-                color: showAiDrawer ? 'var(--accent-brand)' : 'var(--text-primary)',
-              }}
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              <span>AI Writer</span>
-            </button>
+            {canUseAi && (
+              <button
+                type="button"
+                onClick={() => setShowAiDrawer((v) => !v)}
+                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border px-3 text-xs font-semibold transition-opacity hover:opacity-80"
+                style={{
+                  borderColor: showAiDrawer ? 'var(--accent-brand)' : 'var(--border-hairline)',
+                  color: showAiDrawer ? 'var(--accent-brand)' : 'var(--text-primary)',
+                }}
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>AI Writer</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setPreviewMode((v) => !v)}
@@ -337,6 +369,81 @@ export function PostCreatorModal({
                     color: 'var(--text-primary)',
                   }}
                 />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                  Product type
+                </label>
+                <div className="mt-1.5 grid grid-cols-3 gap-2">
+                  {PRODUCT_TYPE_ORDER.map((type) => {
+                    const Icon = PRODUCT_TYPE_ICONS[type];
+                    const meta = PRODUCT_TYPE_META[type];
+                    const active = productType === type;
+                    return (
+                      <button
+                        key={type}
+                        type="button"
+                        onClick={() => setProductType(type)}
+                        aria-pressed={active}
+                        className="flex cursor-pointer flex-col items-center gap-1.5 rounded-md border py-2.5 text-xs font-semibold transition-colors"
+                        style={{
+                          backgroundColor: active ? meta.accent : 'var(--bg-canvas)',
+                          borderColor: active ? meta.accent : 'var(--border-hairline)',
+                          color: active ? '#FFFFFF' : 'var(--text-primary)',
+                        }}
+                      >
+                        <Icon className="h-4 w-4" />
+                        <span>{meta.plural}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {productType === 'game' && (
+                <div>
+                  <label className="block text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                    Playable build URL (https, optional)
+                  </label>
+                  <input
+                    type="url"
+                    value={gameUrl}
+                    onChange={(e) => setGameUrl(e.target.value)}
+                    placeholder="https://play.example.com/your-game"
+                    className="mt-1.5 w-full rounded-md border px-3 py-2 text-xs outline-none"
+                    style={{
+                      backgroundColor: 'var(--bg-canvas)',
+                      borderColor: 'var(--border-hairline)',
+                      color: 'var(--text-primary)',
+                    }}
+                  />
+                  <p className="mt-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                    Buyers get a “Play” button after unlocking. Use a private, signed URL for real builds.
+                  </p>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                  Teaser for locked buyers (optional)
+                </label>
+                <textarea
+                  rows={2}
+                  value={preview}
+                  onChange={(e) => setPreview(e.target.value)}
+                  placeholder="A short hook shown before purchase…"
+                  className="mt-1.5 w-full rounded-md border px-3 py-2 text-xs leading-relaxed outline-none"
+                  style={{
+                    backgroundColor: 'var(--bg-canvas)',
+                    borderColor: 'var(--border-hairline)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+                <p className="mt-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                  Leave blank to auto-generate a ~320-character excerpt. The server never sends the full
+                  body to readers who have not unlocked it.
+                </p>
               </div>
 
               {/* Category & Visibility */}
@@ -521,7 +628,7 @@ export function PostCreatorModal({
                   checked={isFeatured}
                   onChange={(e) => setIsFeatured(e.target.checked)}
                 />
-                <span>Feature this article as the Lead Story on the front page</span>
+                <span>Feature this product as the Lead Story on the front page</span>
               </label>
             </>
           )}
@@ -554,7 +661,7 @@ export function PostCreatorModal({
             className="cursor-pointer rounded-md px-5 py-2 text-xs font-semibold transition-opacity hover:opacity-90 disabled:opacity-60"
             style={{ backgroundColor: 'var(--accent-ink)', color: 'var(--text-inverse)' }}
           >
-            {submitting ? 'Saving…' : initialPost ? 'Save Changes' : 'Publish Edition'}
+            {submitting ? 'Saving…' : initialPost ? 'Save Changes' : 'Publish Product'}
           </button>
         </div>
       </div>

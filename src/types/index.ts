@@ -2,6 +2,25 @@ export type UserRole = 'admin' | 'manager' | 'reader';
 
 export type PostStatus = 'public' | 'private';
 
+/**
+ * Everything in the catalogue is a product. Articles are long-form reading,
+ * lessons are structured learning packs, and games are interactive builds.
+ * They share one purchase/entitlement pipeline (`purchases.post_id`).
+ */
+export type ProductType = 'article' | 'lesson' | 'game';
+
+export type StoreSort = 'newest' | 'price-low' | 'price-high';
+
+export interface ProductMetadata {
+  /** Lesson packs: id of the interactive curriculum lesson to launch. */
+  lessonId?: string;
+  /** Games: optional external playable build (https only). */
+  gameUrl?: string;
+  /** Free-form badge, e.g. "Interactive fiction" or "Word puzzle". */
+  genre?: string;
+  [key: string]: unknown;
+}
+
 export type PostTone = 'Professional' | 'Casual' | 'Academic' | 'Summary';
 
 export type ReadingTheme = 'paper' | 'warm' | 'night';
@@ -41,6 +60,17 @@ export interface Post {
   price: number;
   hasPurchased?: boolean;
   isLiked?: boolean;
+  /** Catalogue product kind (defaults to `article` for legacy rows). */
+  productType: ProductType;
+  /** Author-written teaser shown to readers who have not unlocked the product. */
+  preview?: string;
+  /** Type-specific configuration (lesson id, game build, genre, ...). */
+  metadata?: ProductMetadata;
+  /**
+   * True when the server withheld the full body because the viewer has not
+   * purchased this paid product. The client must not treat `content` as full.
+   */
+  isPreview?: boolean;
 }
 
 export interface PostInput {
@@ -55,6 +85,9 @@ export interface PostInput {
   status?: PostStatus;
   price?: number;
   isFeatured?: boolean;
+  productType?: ProductType;
+  preview?: string;
+  metadata?: ProductMetadata;
 }
 
 export interface ManagedUser {
@@ -136,4 +169,6 @@ export interface SystemStatus {
   paypalMeHandle: string;
   aiConfigured: boolean;
   aiProvider: string;
+  /** False until the product-model SQL migration is applied. */
+  productModelReady: boolean;
 }

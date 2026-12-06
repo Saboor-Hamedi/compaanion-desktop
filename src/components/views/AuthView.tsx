@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { Eye, EyeOff } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.tsx';
+import { PasswordInput } from '../ui/PasswordInput.tsx';
 
 interface AuthViewProps {
   onSuccess: () => void;
@@ -13,7 +13,6 @@ export function AuthView({ onSuccess }: AuthViewProps) {
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -96,10 +95,15 @@ export function AuthView({ onSuccess }: AuthViewProps) {
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">
           {tab === 'register' && (
             <div>
-              <label className="block text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
+              <label
+                htmlFor="auth-full-name"
+                className="block text-xs font-semibold"
+                style={{ color: 'var(--text-secondary)' }}
+              >
                 Full Name
               </label>
               <input
+                id="auth-full-name"
                 type="text"
                 required
                 minLength={2}
@@ -107,7 +111,7 @@ export function AuthView({ onSuccess }: AuthViewProps) {
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
                 placeholder="Your full name"
-                className="mt-1.5 w-full rounded-md border px-3.5 py-2.5 text-sm outline-none"
+                className="mt-1.5 w-full rounded-[5px] border px-3.5 py-2.5 text-sm outline-none focus:border-[var(--accent-brand)]"
                 style={{
                   backgroundColor: 'var(--bg-canvas)',
                   borderColor: 'var(--border-hairline)',
@@ -118,17 +122,22 @@ export function AuthView({ onSuccess }: AuthViewProps) {
           )}
 
           <div>
-            <label className="block text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
+            <label
+              htmlFor="auth-email"
+              className="block text-xs font-semibold"
+              style={{ color: 'var(--text-secondary)' }}
+            >
               Email Address
             </label>
             <input
+              id="auth-email"
               type="email"
               required
               autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="you@example.com"
-              className="mt-1.5 w-full rounded-md border px-3.5 py-2.5 text-sm outline-none"
+              className="mt-1.5 w-full rounded-[5px] border px-3.5 py-2.5 text-sm outline-none focus:border-[var(--accent-brand)]"
               style={{
                 backgroundColor: 'var(--bg-canvas)',
                 borderColor: 'var(--border-hairline)',
@@ -138,36 +147,24 @@ export function AuthView({ onSuccess }: AuthViewProps) {
           </div>
 
           <div>
-            <label className="block text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
+            <label
+              htmlFor="auth-password"
+              className="block text-xs font-semibold"
+              style={{ color: 'var(--text-secondary)' }}
+            >
               Password
             </label>
-            <div
-              className="mt-1.5 flex items-center rounded-md border pr-2"
-              style={{
-                backgroundColor: 'var(--bg-canvas)',
-                borderColor: 'var(--border-hairline)',
-              }}
-            >
-              <input
-                type={showPassword ? 'text' : 'password'}
+            <div className="mt-1.5">
+              <PasswordInput
+                id="auth-password"
+                label="Password"
                 required
                 minLength={tab === 'register' ? 8 : 1}
                 autoComplete={tab === 'login' ? 'current-password' : 'new-password'}
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
+                onChange={setPassword}
                 placeholder={tab === 'register' ? 'At least 8 characters' : 'Enter your password'}
-                className="w-full bg-transparent px-3.5 py-2.5 text-sm outline-none"
-                style={{ color: 'var(--text-primary)' }}
               />
-              <button
-                type="button"
-                aria-label={showPassword ? 'Hide password' : 'Show password'}
-                onClick={() => setShowPassword((v) => !v)}
-                className="cursor-pointer p-1.5"
-                style={{ color: 'var(--text-secondary)' }}
-              >
-                {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-              </button>
             </div>
           </div>
 
