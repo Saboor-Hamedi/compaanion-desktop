@@ -80,3 +80,14 @@ export function getAppBaseUrl(reqHost?: string, protocol = 'https'): string {
   }
   return 'http://localhost:3000';
 }
+
+export function getProductAssetsBucket(): string {
+  const configured = (process.env.SUPABASE_ASSETS_BUCKET || 'product-assets').trim();
+  return /^[a-z0-9][a-z0-9_-]{1,62}$/.test(configured) ? configured : 'product-assets';
+}
+
+export function getSignedUrlTtlSeconds(): number {
+  const parsed = Number(process.env.SIGNED_URL_TTL_SECONDS || 300);
+  if (!Number.isFinite(parsed)) return 300;
+  return Math.max(60, Math.min(900, Math.floor(parsed)));
+}

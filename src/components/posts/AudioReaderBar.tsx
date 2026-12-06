@@ -1,5 +1,5 @@
 import React from 'react';
-import { Headphones, Pause, Play, Square } from 'lucide-react';
+import { Headphones, Loader2, Pause, Play, Square } from 'lucide-react';
 import { usePostAudio } from '../../hooks/usePostAudio.ts';
 
 interface AudioReaderBarProps {
@@ -12,6 +12,9 @@ export function AudioReaderBar({ title, content }: AudioReaderBarProps) {
     supported,
     status,
     speed,
+    voice,
+    setVoice,
+    voices,
     progress,
     estimatedMinutes,
     speechLang,
@@ -25,7 +28,8 @@ export function AudioReaderBar({ title, content }: AudioReaderBarProps) {
   }
 
   const isPlaying = status === 'playing';
-  const isActive = status === 'playing' || status === 'paused';
+  const isLoading = status === 'loading';
+  const isActive = status === 'playing' || status === 'paused' || status === 'loading';
 
   return (
     <div
@@ -40,20 +44,34 @@ export function AudioReaderBar({ title, content }: AudioReaderBarProps) {
           <button
             type="button"
             onClick={togglePlay}
-            aria-label={isPlaying ? 'Pause audio narration' : 'Listen to article'}
+            aria-label={isPlaying ? 'Pause audio narration' : 'Listen with neural voice'}
             className="inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-md transition-opacity hover:opacity-90"
             style={{
               backgroundColor: 'var(--accent-ink)',
               color: 'var(--text-inverse)',
             }}
           >
-            {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4 translate-x-0.5" />}
+            {isLoading ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : isPlaying ? (
+              <Pause className="h-4 w-4" />
+            ) : (
+              <Play className="h-4 w-4 translate-x-0.5" />
+            )}
           </button>
 
           <div>
             <div className="flex items-center gap-2 text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
               <Headphones className="h-3.5 w-3.5" style={{ color: 'var(--accent-brand)' }} />
-              <span>{isPlaying ? 'Listening to essay' : status === 'paused' ? 'Narration paused' : 'Listen to this essay'}</span>
+              <span>
+                {isLoading
+                  ? 'Preparing neural voice…'
+                  : isPlaying
+                  ? 'Listening with Neural Voice'
+                  : status === 'paused'
+                  ? 'Narration paused'
+                  : 'Listen with Neural Voice'}
+              </span>
             </div>
             <p className="font-mono text-xs tabular-nums" style={{ color: 'var(--text-secondary)' }}>
               {estimatedMinutes} min audio · {speechLang} · {speed.toFixed(2).replace(/\.00$/, '.0')}x
@@ -61,7 +79,25 @@ export function AudioReaderBar({ title, content }: AudioReaderBarProps) {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label="Select neural voice"
+            value={voice}
+            onChange={(e) => setVoice(e.target.value)}
+            className="cursor-pointer rounded-md border px-2.5 py-1.5 text-xs font-medium outline-none"
+            style={{
+              backgroundColor: 'var(--bg-canvas)',
+              borderColor: 'var(--border-hairline)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            {voices.map((v) => (
+              <option key={v.id} value={v.id}>
+                {v.label}
+              </option>
+            ))}
+          </select>
+
           <button
             type="button"
             onClick={cycleSpeed}

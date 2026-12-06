@@ -11,7 +11,6 @@ import { ToastContainer } from './components/ui/ToastContainer.tsx';
 import { AiTutorView } from './components/views/AiTutorView.tsx';
 import { AuthView } from './components/views/AuthView.tsx';
 import { FeedView } from './components/views/FeedView.tsx';
-import { LessonsView } from './components/views/LessonsView.tsx';
 import { ProfileView } from './components/views/ProfileView.tsx';
 import { SettingsView } from './components/views/SettingsView.tsx';
 import { StoreView } from './components/views/StoreView.tsx';
@@ -164,8 +163,6 @@ function CompanionShell() {
       ? `${selectedPost.title} — Companion`
       : route === 'store'
       ? 'Store — Companion'
-      : route === 'lessons'
-      ? 'Lessons — Companion'
       : route === 'ai'
       ? 'AI Tutor — Companion'
       : route === 'profile'
@@ -264,8 +261,6 @@ function CompanionShell() {
     ? 'Reading'
     : route === 'store'
     ? 'The Store'
-    : route === 'lessons'
-    ? 'Interactive Lessons'
     : route === 'ai'
     ? 'AI Reading Tutor'
     : route === 'profile'
@@ -321,11 +316,8 @@ function CompanionShell() {
         navigate('store');
       } else if (key === '3') {
         e.preventDefault();
-        navigate('lessons');
-      } else if (key === '4') {
-        e.preventDefault();
         navigate('ai');
-      } else if (key === '5') {
+      } else if (key === '4') {
         e.preventDefault();
         navigate('profile');
       } else if (key === ',') {
@@ -354,7 +346,6 @@ function CompanionShell() {
         if (
           next === 'feed' ||
           next === 'store' ||
-          next === 'lessons' ||
           next === 'ai' ||
           next === 'profile' ||
           next === 'settings' ||
@@ -573,8 +564,6 @@ function CompanionShell() {
               setComposerOpen(true);
             }}
           />
-        ) : route === 'lessons' ? (
-          <LessonsView />
         ) : route === 'ai' && isAdmin(user) ? (
           <AiTutorView onOpenPostById={openPostById} />
         ) : route === 'profile' ? (
@@ -584,7 +573,6 @@ function CompanionShell() {
             onOpenPost={openPost}
             onNavigateSettings={() => navigate('settings')}
             onNavigateAuth={() => navigate('auth')}
-            onNavigateLessons={() => navigate('lessons')}
           />
         ) : route === 'settings' && user ? (
           <SettingsView
@@ -623,9 +611,6 @@ function CompanionShell() {
             </button>
             <button type="button" onClick={() => navigate('store')} className="cursor-pointer hover:underline">
               Store
-            </button>
-            <button type="button" onClick={() => navigate('lessons')} className="cursor-pointer hover:underline">
-              Lessons
             </button>
             {isAdmin(user) && (
               <button type="button" onClick={() => navigate('ai')} className="cursor-pointer hover:underline">

@@ -29,7 +29,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self' ipc: http://ipc.localhost https://ipc.localhost tauri: http://tauri.localhost https://tauri.localhost; img-src 'self' https: data: blob:; media-src 'self' https: blob:; frame-src https://www.youtube.com https://www.youtube-nocookie.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost tauri: http://tauri.localhost https://tauri.localhost http://localhost:3000 http://127.0.0.1:3000 https://*.supabase.co https://api-m.paypal.com https://api-m.sandbox.paypal.com https://github.com https://api.github.com;"
+      "csp": "default-src 'self' ipc: http://ipc.localhost https://ipc.localhost tauri: http://tauri.localhost https://tauri.localhost; img-src 'self' https: data: blob:; media-src 'self' https: blob:; frame-src 'self' blob: http://localhost:3000 http://127.0.0.1:3000 https: https://www.youtube.com https://www.youtube-nocookie.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost tauri: http://tauri.localhost https://tauri.localhost http://localhost:3000 http://127.0.0.1:3000 https://*.supabase.co https://api-m.paypal.com https://api-m.sandbox.paypal.com https://github.com https://api.github.com;"
     }
   },
   "bundle": {

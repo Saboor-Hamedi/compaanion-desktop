@@ -127,10 +127,9 @@ export function ActivityBar({
   const primaryItems: Array<{ id: NavRoute; label: string; icon: ActivityItem['icon'] }> = [
     { id: 'feed', label: 'Editorial Feed', icon: BookOpen },
     { id: 'store', label: 'The Store', icon: ShoppingBag },
-    { id: 'lessons', label: 'Interactive Lessons', icon: GraduationCap },
-    ...(admin ? [{ id: 'ai' as const, label: 'AI Reading Tutor', icon: Sparkles }] : []),
-    { id: 'profile', label: 'Profile & Library', icon: User },
   ];
+
+  const userInitial = (user?.fullName || user?.email || '').trim().charAt(0).toUpperCase();
 
   return (
     <aside
@@ -138,6 +137,35 @@ export function ActivityBar({
       aria-label="Activity bar"
     >
       <div className="activity-group">
+        {/* Profile picture at the very top */}
+        <button
+          type="button"
+          onClick={() => onNavigate('profile')}
+          className="activity-btn"
+          data-active={activeRoute === 'profile'}
+          aria-label={user ? `${user.fullName} — Profile & Library` : 'Profile & Library'}
+          aria-current={activeRoute === 'profile' ? 'page' : undefined}
+          title={user ? `${user.fullName} — Profile & Library` : 'Profile & Library'}
+        >
+          {user?.avatarUrl ? (
+            <img
+              src={user.avatarUrl}
+              alt={user.fullName}
+              className="activity-avatar"
+              referrerPolicy="no-referrer"
+            />
+          ) : userInitial ? (
+            <span className="activity-avatar-initial" aria-hidden="true">
+              {userInitial}
+            </span>
+          ) : (
+            <User className="activity-icon" />
+          )}
+          <span className="activity-tooltip" aria-hidden="true">
+            {user ? `${user.fullName} · Profile` : 'Profile & Library'}
+          </span>
+        </button>
+
         {primaryItems.map((item) => (
           <ActivityButton
             key={item.id}
@@ -209,6 +237,14 @@ export function ActivityBar({
             icon={LogIn}
             active={activeRoute === 'auth'}
             onClick={() => onNavigate('auth')}
+          />
+        )}
+        {admin && (
+          <ActivityButton
+            label="AI Reading Tutor"
+            icon={Sparkles}
+            active={activeRoute === 'ai'}
+            onClick={() => onNavigate('ai')}
           />
         )}
       </div>

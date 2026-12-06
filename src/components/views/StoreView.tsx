@@ -104,6 +104,7 @@ export function StoreView({
           search: query || undefined,
           limit: sort === 'newest' ? PAGE_SIZE : 50,
           cursor: reset ? null : nextCursor,
+          includePrivate: canPublish,
         });
         if (id !== requestId.current) return;
         setPosts((prev) => (reset ? res.posts : [...prev, ...res.posts]));
@@ -123,7 +124,7 @@ export function StoreView({
         }
       }
     },
-    [filter, sort, query, nextCursor, notify]
+    [filter, sort, query, nextCursor, canPublish, notify]
   );
 
   useEffect(() => {

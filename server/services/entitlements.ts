@@ -1,5 +1,5 @@
 import { stripMarkdownExcerpt } from '../../src/utils/format.ts';
-import type { ProductType, UserRole } from '../../src/types/index.ts';
+import type { ProductMetadata, ProductType, UserRole } from '../../src/types/index.ts';
 
 export const PRODUCT_TYPES: readonly ProductType[] = ['article', 'lesson', 'game'];
 
@@ -54,4 +54,29 @@ export function buildProductPreview(
   const authored = String(explicitPreview ?? '').trim();
   if (authored) return authored;
   return stripMarkdownExcerpt(content, maxLength);
+}
+
+/**
+ * Strips buyer-only links/payloads from product metadata when the viewer has
+ * not unlocked the product. Safe public descriptors (genre, demoUrl, template,
+ * hasInteractive) remain visible for catalogue cards and paywall teasers.
+ */
+export function sanitizeMetadataForPreview(
+  metadata?: ProductMetadata | null
+): ProductMetadata | undefined {
+  if (!metadata || typeof metadata !== 'object') return undefined;
+  const safe: ProductMetadata = {};
+  if (typeof metadata.genre === 'string' && metadata.genre.trim()) {
+    safe.genre = metadata.genre.trim();
+  }
+  if (typeof metadata.demoUrl === 'string' && metadata.demoUrl.trim()) {
+    safe.demoUrl = metadata.demoUrl.trim();
+  }
+  if (typeof metadata.hasInteractive === 'boolean') {
+    safe.hasInteractive = metadata.hasInteractive;
+  }
+  if (typeof metadata.gameUrl === 'string' && metadata.gameUrl.trim()) {
+    safe.hasInteractive = true;
+  }
+  return Object.keys(safe).length > 0 ? safe : undefined;
 }

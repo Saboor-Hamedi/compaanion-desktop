@@ -11,13 +11,51 @@ export type ProductType = 'article' | 'lesson' | 'game';
 
 export type StoreSort = 'newest' | 'price-low' | 'price-high';
 
+export type ProductAssetKind =
+  | 'interactive_html'
+  | 'download_zip'
+  | 'audio'
+  | 'image'
+  | 'external_bundle';
+
+export interface ProductAssetSummary {
+  id: string;
+  postId: string;
+  assetKind: ProductAssetKind;
+  label: string;
+  mimeType: string;
+  sizeBytes: number;
+  sha256?: string;
+  isPrimary: boolean;
+  locked: boolean;
+  createdAt: string;
+}
+
+export interface ProductAssetAccess {
+  assetId: string;
+  assetKind: ProductAssetKind;
+  label: string;
+  mimeType: string;
+  sha256?: string;
+  accessType: 'signed_url' | 'inline_html';
+  url?: string;
+  expiresIn?: number;
+  html?: string;
+  /** Short-lived single-use signed HTTP endpoint for rendering interactive HTML in sandboxed iframes. */
+  renderUrl?: string;
+}
+
 export interface ProductMetadata {
   /** Lesson packs: id of the interactive curriculum lesson to launch. */
   lessonId?: string;
-  /** Games: optional external playable build (https only). */
+  /** Games / interactive lessons: optional external playable build (https only, buyers only). */
   gameUrl?: string;
-  /** Free-form badge, e.g. "Interactive fiction" or "Word puzzle". */
+  /** Optional public preview/demo URL (safe to show before purchase). */
+  demoUrl?: string;
+  /** Free-form badge, e.g. "Iqra Animation", "Short English", "Arcade Game". */
   genre?: string;
+  /** True when the product has an embedded interactive HTML5 experience. */
+  hasInteractive?: boolean;
   [key: string]: unknown;
 }
 
@@ -171,4 +209,6 @@ export interface SystemStatus {
   aiProvider: string;
   /** False until the product-model SQL migration is applied. */
   productModelReady: boolean;
+  /** False until the product_assets SQL migration is applied. */
+  assetsModelReady?: boolean;
 }

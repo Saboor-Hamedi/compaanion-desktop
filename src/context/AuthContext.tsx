@@ -1,5 +1,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { api, setMemoryAuthToken } from '../services/api.ts';
+import {
+  api,
+  getMemoryAuthToken,
+  getStoredSessionUser,
+  setMemoryAuthToken,
+  setStoredSessionUser,
+} from '../services/api.ts';
 import type { SystemStatus, UserProfile } from '../types/index.ts';
 
 interface AuthContextValue {
@@ -33,7 +39,7 @@ const AuthContext = createContext<AuthContextValue>({
 });
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<UserProfile | null>(null);
+  const [user, setUser] = useState<UserProfile | null>(() => getStoredSessionUser());
   const [systemStatus, setSystemStatus] = useState<SystemStatus | null>(null);
   const [isLoadingStatus, setIsLoadingStatus] = useState(true);
 
@@ -54,6 +60,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const applySession = useCallback((nextUser: UserProfile, token: string) => {
     setMemoryAuthToken(token);
+    setStoredSessionUser(nextUser);
     setUser(nextUser);
   }, []);
 
@@ -77,6 +84,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const updateUser = useCallback((nextUser: UserProfile, token?: string) => {
     if (token) setMemoryAuthToken(token);
+    setStoredSessionUser(nextUser);
     setUser(nextUser);
   }, []);
 
@@ -88,11 +96,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       const res = await api.getProfile();
       applySession(res.user, res.token);
-    } catch {
-      setMemoryAuthToken(null);
-      setUser(null);
+    } catch (err) {
+      const status = (err as { status?: number } | null)?.status;
+      // Only clear the remembered session when the server explicitly rejects it (401/403).
+      // Transient startup/network errors must never log the user out.
+      if (status === 401 || status === 403) {
+        setMemoryAuthToken(null);
+        setStoredSessionUser(null);
+        setUser(null);
+      }
     }
   }, [applySession]);
+
+  // Restore remembered session on app boot / page refresh and verify live role with server
+  useEffect(() => {
+    if (getMemoryAuthToken()) {
+      void refreshProfile();
+    }
+  }, [refreshProfile]);
 
   const logout = useCallback(async () => {
     try {
@@ -101,6 +122,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       // Clear local session regardless of network state
     } finally {
       setMemoryAuthToken(null);
+      setStoredSessionUser(null);
       setUser(null);
     }
   }, []);

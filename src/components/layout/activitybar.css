@@ -87,6 +87,27 @@
   height: 23px;
 }
 
+.activity-avatar {
+  width: 20px;
+  height: 20px;
+  border-radius: 9999px;
+  object-fit: cover;
+  border: 1px solid var(--border-hairline);
+}
+
+.activity-avatar-initial {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 9999px;
+  background: var(--accent-brand);
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+
 .activity-btn:active {
   transform: scale(0.92);
 }

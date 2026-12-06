@@ -35,7 +35,22 @@ const userInvalidatedBefore = new Map<string, number>(); // userId -> epochSec
 
 function getSigningSecret(): string {
   const configured = (process.env.SESSION_SECRET || '').trim();
-  return configured.length >= 16 ? configured : EPHEMERAL_FALLBACK_SECRET;
+  if (configured.length >= 16) return configured;
+  // Derive a deterministic signing key from SUPABASE_SERVICE_ROLE_KEY when
+  // SESSION_SECRET is omitted so user sessions survive server restarts.
+  const supabaseKey = (
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.SUPABASE_SECRET_KEY ||
+    process.env.SUPABASE_SERVICE_KEY ||
+    ''
+  ).trim();
+  if (supabaseKey.length >= 16) {
+    return crypto
+      .createHmac('sha256', 'companion-session-key-v1')
+      .update(supabaseKey)
+      .digest('hex');
+  }
+  return EPHEMERAL_FALLBACK_SECRET;
 }
 
 function base64UrlEncode(input: Buffer | string): string {

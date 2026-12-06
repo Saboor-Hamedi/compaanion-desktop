@@ -27,7 +27,24 @@ import {
   buildProductPreview,
   canViewFullContent,
   normalizeProductType,
+  sanitizeMetadataForPreview,
 } from '../server/services/entitlements.ts';
+import {
+  computeSha256,
+  createPostAsset,
+  deletePostAsset,
+  listPostAssets,
+  normalizeAssetKind,
+  resolveEntitledAssetAccess,
+  signAssetFrameToken,
+  verifyAssetFrameToken,
+} from '../server/services/assets.ts';
+import {
+  buildTtsCacheKey,
+  detectTextLanguage,
+  normalizeSpeechRate,
+  resolveNeuralVoice,
+} from '../server/services/tts.ts';
 
 describe('Editorial Formatting Utilities', () => {
   it('formats prices cleanly', () => {
@@ -172,6 +189,98 @@ describe('Product Entitlements (server-enforced paywall)', () => {
     const derived = buildProductPreview('word '.repeat(200));
     assert.ok(derived.length <= 321, 'derived preview must stay bounded');
     assert.ok(derived.endsWith('…'), 'derived preview should be trimmed with an ellipsis');
+  });
+
+  it('strips buyer-only URLs from metadata while preserving safe public badges', () => {
+    const sanitized = sanitizeMetadataForPreview({
+      gameUrl: 'https://secret.example.com/paid-game',
+      genre: 'Iqra Animation',
+      demoUrl: 'https://demo.example.com/preview',
+      secretKey: 'should-not-leak',
+    });
+    assert.ok(sanitized);
+    assert.equal(sanitized.gameUrl, undefined);
+    assert.equal(sanitized.secretKey, undefined);
+    assert.equal(sanitized.genre, 'Iqra Animation');
+    assert.equal(sanitized.demoUrl, 'https://demo.example.com/preview');
+    assert.equal(sanitized.hasInteractive, true);
+  });
+});
+
+describe('Protected Product Assets & Single-Use Frame Tokens', () => {
+  it('normalizes asset kinds safely', () => {
+    assert.equal(normalizeAssetKind('download_zip'), 'download_zip');
+    assert.equal(normalizeAssetKind('AUDIO'), 'audio');
+    assert.equal(normalizeAssetKind('unknown'), 'interactive_html');
+  });
+
+  it('stores, hashes, resolves, burns single-use frame tokens, and deletes protected assets', async () => {
+    const postId = '10000000-0000-4000-8000-000000000001';
+    const html = '<!doctype html><html><body><h1>Iqra Level 1</h1></body></html>';
+    const created = await createPostAsset({
+      postId,
+      userId: '00000000-0000-4000-8000-000000000001',
+      assetKind: 'interactive_html',
+      label: 'Iqra Interactive Test',
+      inlineHtml: html,
+      isPrimary: true,
+    });
+
+    assert.equal(created.assetKind, 'interactive_html');
+    assert.equal(created.sha256, computeSha256(html));
+    assert.ok(created.sizeBytes > 0);
+
+    const listedLocked = await listPostAssets(postId, true);
+    const match = listedLocked.find((a) => a.id === created.id);
+    assert.ok(match);
+    assert.equal(match.locked, true);
+
+    const access = await resolveEntitledAssetAccess(postId, created.id);
+    assert.ok(access);
+    assert.equal(access.accessType, 'inline_html');
+    assert.equal(access.html, html);
+    assert.ok(access.renderUrl?.startsWith('/api/asset-frame/'));
+
+    const token = signAssetFrameToken(postId, created.id, 60);
+    const verified = verifyAssetFrameToken(token, { consume: true });
+    assert.deepEqual(verified && { postId: verified.postId, assetId: verified.assetId }, {
+      postId,
+      assetId: created.id,
+    });
+    // Single-use: second read must be rejected
+    assert.equal(verifyAssetFrameToken(token, { consume: true }), null);
+    assert.equal(verifyAssetFrameToken(`${token}tampered`), null);
+
+    const deleted = await deletePostAsset(postId, created.id);
+    assert.equal(deleted, true);
+  });
+});
+
+describe('Neural Text-to-Speech Helpers', () => {
+  it('detects English, Arabic, Persian, and Indonesian and resolves neural voices', () => {
+    assert.equal(detectTextLanguage('Good morning, how are you?'), 'en-US');
+    assert.equal(detectTextLanguage('السلام عليكم'), 'ar-SA');
+    assert.equal(detectTextLanguage('سلام چطوری؟'), 'fa-IR');
+    assert.equal(detectTextLanguage('Cara belajar bahasa dengan cepat'), 'id-ID');
+
+    assert.equal(resolveNeuralVoice(undefined, undefined, 'Hello'), 'en-US-AvaMultilingualNeural');
+    assert.equal(resolveNeuralVoice(undefined, 'ar-SA', ''), 'ar-SA-HamedNeural');
+    assert.equal(
+      resolveNeuralVoice('en-US-AndrewMultilingualNeural', 'en-US', 'Hi'),
+      'en-US-AndrewMultilingualNeural'
+    );
+    assert.equal(resolveNeuralVoice('invalid-voice', 'en-US', 'Hi'), 'en-US-AvaMultilingualNeural');
+  });
+
+  it('normalizes speech rates and computes deterministic cache keys', () => {
+    assert.equal(normalizeSpeechRate(1), '+0%');
+    assert.equal(normalizeSpeechRate(1.25), '+25%');
+    assert.equal(normalizeSpeechRate(0.85), '-15%');
+    assert.equal(normalizeSpeechRate(5), '+80%');
+    assert.equal(
+      buildTtsCacheKey('en-US-AvaMultilingualNeural', '+0%', 'Hello'),
+      buildTtsCacheKey('en-US-AvaMultilingualNeural', '+0%', 'Hello')
+    );
   });
 });
 

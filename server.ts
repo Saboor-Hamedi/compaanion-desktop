@@ -12,11 +12,14 @@ import {
 } from './server/config/env.ts';
 import { adminRouter } from './server/routes/admin.ts';
 import { aiRouter } from './server/routes/ai.ts';
+import { assetsRouter } from './server/routes/assets.ts';
 import { authRouter } from './server/routes/auth.ts';
 import { paymentsRouter } from './server/routes/payments.ts';
 import { postsRouter } from './server/routes/posts.ts';
 import { searchRouter } from './server/routes/search.ts';
+import { ttsRouter } from './server/routes/tts.ts';
 import { repository } from './server/db/repository.ts';
+import { supportsAssetsTable } from './server/services/assets.ts';
 import type { SystemStatus } from './src/types/index.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -146,6 +149,7 @@ async function startServer() {
           ? `supabase-edge:${getCompanionAiEdgeFunctionName()}`
           : 'unconfigured',
         productModelReady: await repository.productModelReady(),
+        assetsModelReady: await supportsAssetsTable(),
       };
       res.json(status);
     } catch {
@@ -156,10 +160,12 @@ async function startServer() {
   // Domain API Routes
   app.use('/api/auth', authRouter);
   app.use('/api', postsRouter);
+  app.use('/api', assetsRouter);
   app.use('/api/payments', paymentsRouter);
   app.use('/api/admin', adminRouter);
   app.use('/api/ai', aiRouter);
   app.use('/api/search', searchRouter);
+  app.use('/api/tts', ttsRouter);
 
   // Unknown API routes return clean JSON 404
   app.use('/api', (_req, res) => {

@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type {
   PostStatus,
+  ProductAssetKind,
   ProductMetadata,
   ProductType,
   UserRole,
@@ -79,6 +80,25 @@ export interface StoredSearchHistory {
   user_id: string;
   query: string;
   created_at: string;
+}
+
+export interface StoredProductAsset {
+  id: string;
+  post_id: string;
+  asset_kind: ProductAssetKind;
+  label: string;
+  storage_bucket: string;
+  storage_path: string | null;
+  inline_html: string | null;
+  /** Local-preview fallback for binary uploads when Supabase Storage is absent. */
+  local_base64?: string | null;
+  mime_type: string;
+  size_bytes: number;
+  sha256: string | null;
+  is_primary: boolean;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 const AUTHOR_SABOOR_ID = '00000000-0000-4000-8000-000000000001';
@@ -310,6 +330,7 @@ How do you balance audio narration, AI explanations, and spaced review when tack
   purchases: StoredPurchase[] = [];
   paymentTransactions: StoredPaymentTransaction[] = [];
   searchHistory: StoredSearchHistory[] = [];
+  productAssets: StoredProductAsset[] = [];
 
   nextId(): string {
     return crypto.randomUUID();

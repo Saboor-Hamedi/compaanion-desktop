@@ -143,6 +143,33 @@ CREATE TABLE IF NOT EXISTS public.likes (
 );
 
 -- ==========================================
+-- 5. PRODUCT ASSETS TABLE (Protected Bundles & Downloads)
+-- ==========================================
+CREATE TABLE IF NOT EXISTS public.product_assets (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    post_id UUID NOT NULL REFERENCES public.posts(id) ON DELETE CASCADE,
+    asset_kind TEXT NOT NULL DEFAULT 'interactive_html',
+    label VARCHAR(160) NOT NULL,
+    storage_bucket TEXT NOT NULL DEFAULT 'product-assets',
+    storage_path TEXT,
+    inline_html TEXT,
+    mime_type VARCHAR(120) NOT NULL DEFAULT 'text/html',
+    size_bytes INTEGER NOT NULL DEFAULT 0,
+    sha256 VARCHAR(64),
+    is_primary BOOLEAN NOT NULL DEFAULT FALSE,
+    created_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+DO $$ BEGIN
+    ALTER TABLE public.product_assets
+        ADD CONSTRAINT product_assets_kind_check
+        CHECK (asset_kind IN ('interactive_html', 'download_zip', 'audio', 'image', 'external_bundle'));
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+-- ==========================================
 -- INDEXES FOR SCALABLE PERFORMANCE
 -- ==========================================
 CREATE INDEX IF NOT EXISTS idx_profiles_role ON public.profiles(role);
@@ -160,6 +187,9 @@ CREATE INDEX IF NOT EXISTS idx_purchases_payment_status ON public.purchases(paym
 CREATE INDEX IF NOT EXISTS idx_payment_tx_user_id ON public.payment_transactions(user_id);
 CREATE INDEX IF NOT EXISTS idx_payment_tx_paypal_order_id ON public.payment_transactions(paypal_order_id);
 CREATE INDEX IF NOT EXISTS idx_likes_post_id ON public.likes(post_id);
+CREATE INDEX IF NOT EXISTS idx_product_assets_post_id ON public.product_assets(post_id);
+CREATE INDEX IF NOT EXISTS idx_product_assets_post_primary ON public.product_assets(post_id, is_primary DESC, created_at ASC);
+CREATE INDEX IF NOT EXISTS idx_product_assets_kind ON public.product_assets(asset_kind);
 
 -- ==========================================
 -- TRIGGERS: auto-update updated_at columns
@@ -190,6 +220,12 @@ CREATE TRIGGER update_purchases_updated_at
     FOR EACH ROW
     EXECUTE FUNCTION public.update_updated_at_column();
 
+DROP TRIGGER IF EXISTS update_product_assets_updated_at ON public.product_assets;
+CREATE TRIGGER update_product_assets_updated_at
+    BEFORE UPDATE ON public.product_assets
+    FOR EACH ROW
+    EXECUTE FUNCTION public.update_updated_at_column();
+
 -- ==========================================
 -- ROW-LEVEL SECURITY (PRODUCTION-SECURE)
 -- RLS is ENABLED with NO public anon policies:
@@ -202,6 +238,7 @@ ALTER TABLE public.search_history ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.purchases ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.payment_transactions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.likes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.product_assets ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "profiles_policy" ON public.profiles;
 DROP POLICY IF EXISTS "posts_policy" ON public.posts;
@@ -215,6 +252,16 @@ DROP POLICY IF EXISTS "Allow app access to likes" ON public.likes;
 DROP POLICY IF EXISTS "Allow app access to purchases" ON public.purchases;
 DROP POLICY IF EXISTS "Allow app access to payment_transactions" ON public.payment_transactions;
 DROP POLICY IF EXISTS "Allow app access to search_history" ON public.search_history;
+DROP POLICY IF EXISTS "product_assets_policy" ON public.product_assets;
+DROP POLICY IF EXISTS "Allow app access to product_assets" ON public.product_assets;
+
+-- Create private Supabase Storage bucket for paid product files (safe if storage schema absent).
+DO $$ BEGIN
+    INSERT INTO storage.buckets (id, name, public)
+    VALUES ('product-assets', 'product-assets', FALSE)
+    ON CONFLICT (id) DO UPDATE SET public = FALSE;
+EXCEPTION WHEN undefined_table OR invalid_schema_name THEN NULL;
+END $$;
 
 -- Intentionally NO public anon/authenticated policies:
 -- All reads & writes go through Companion's server API routes using SUPABASE_SERVICE_ROLE_KEY.

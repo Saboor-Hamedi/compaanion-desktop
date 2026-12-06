@@ -1,9 +1,30 @@
-import React, { useEffect, useState } from 'react';
-import { Eye, Gamepad2, GraduationCap, FileText, Sparkles, Upload, Video, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Camera,
+  Code2,
+  Eye,
+  FileArchive,
+  Gamepad2,
+  GraduationCap,
+  FileText,
+  Sparkles,
+  Trash2,
+  Upload,
+  Video,
+  X,
+} from 'lucide-react';
 import { useNotifications } from '../../context/NotificationContext.tsx';
 import { useAuth } from '../../context/AuthContext.tsx';
 import { api } from '../../services/api.ts';
-import type { Post, PostInput, PostStatus, PostTone, ProductType } from '../../types/index.ts';
+import type {
+  Post,
+  PostInput,
+  PostStatus,
+  PostTone,
+  ProductAssetSummary,
+  ProductMetadata,
+  ProductType,
+} from '../../types/index.ts';
 import { POST_CATEGORIES, POST_TONES, THUMBNAIL_STYLES } from '../../utils/posts.ts';
 import { PRODUCT_TYPE_META, PRODUCT_TYPE_ORDER } from '../../utils/products.ts';
 import { isAdmin } from '../../utils/roles.ts';
@@ -16,6 +37,19 @@ const PRODUCT_TYPE_ICONS: Record<ProductType, React.ComponentType<{ className?: 
   lesson: GraduationCap,
   game: Gamepad2,
 };
+
+/**
+ * Injects a lightweight capture listener into the admin's local game preview
+ * iframe so we can grab a crisp thumbnail from either an HTML5 <canvas> OR
+ * standard HTML/CSS/SVG DOM games (via SVG foreignObject -> offscreen canvas).
+ */
+function buildCapturePreviewHtml(rawHtml: string): string {
+  const captureScript = `<script>(function(){function drawFit(src,sw,sh){var ow=960,oh=540;var c=document.createElement('canvas');c.width=ow;c.height=oh;var ctx=c.getContext('2d');var bg=getComputedStyle(document.body).backgroundColor||'#0f172a';ctx.fillStyle=(bg==='rgba(0, 0, 0, 0)'||bg==='transparent')?'#0f172a':bg;ctx.fillRect(0,0,ow,oh);var scale=Math.min(ow/sw,oh/sh);var dw=Math.round(sw*scale),dh=Math.round(sh*scale);var dx=Math.round((ow-dw)/2),dy=Math.round((oh-dh)/2);ctx.drawImage(src,0,0,sw,sh,dx,dy,dw,dh);var url=c.toDataURL('image/webp',0.88);return(!url||url==='data:,')?c.toDataURL('image/png'):url;}function captureDom(onDone,onErr){try{var sw=Math.max(document.documentElement.scrollWidth||0,document.documentElement.clientWidth||0,800);var sh=Math.max(document.documentElement.scrollHeight||0,document.documentElement.clientHeight||0,450);sw=Math.min(sw,1600);sh=Math.min(sh,1600);var clone=document.documentElement.cloneNode(true);var scripts=clone.querySelectorAll('script');for(var i=0;i<scripts.length;i++)scripts[i].remove();var serialized=new XMLSerializer().serializeToString(clone);var svg='<svg xmlns="http://www.w3.org/2000/svg" width="'+sw+'" height="'+sh+'"><foreignObject width="100%" height="100%">'+serialized+'</foreignObject></svg>';var img=new Image();img.onload=function(){try{onDone(drawFit(img,sw,sh));}catch(e){onErr(e);}};img.onerror=function(e){onErr(e);};img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);}catch(e){onErr(e);}}function snap(auto){var list=Array.prototype.slice.call(document.querySelectorAll('canvas')).filter(function(c){return c.width>0&&c.height>0;});if(list.length){list.sort(function(a,b){return(b.width*b.height)-(a.width*a.height);});try{var c0=list[0];var url=drawFit(c0,c0.width,c0.height);if(url&&url.length>120){window.parent.postMessage({type:auto?'companion:canvas-auto':'companion:canvas-captured',dataUrl:url},'*');return;}}catch(_){}}captureDom(function(url){if(url&&url.length>120){window.parent.postMessage({type:auto?'companion:canvas-auto':'companion:canvas-captured',dataUrl:url},'*');}},function(err){if(!auto)window.parent.postMessage({type:'companion:canvas-error',message:String(err)},'*');});}window.addEventListener('message',function(e){if(e.data&&e.data.type==='companion:capture-canvas')snap(false);});window.addEventListener('load',function(){setTimeout(function(){snap(true);},1200);});})();</script>`;
+  if (/<\/body>/i.test(rawHtml)) {
+    return rawHtml.replace(/<\/body>/i, `${captureScript}</body>`);
+  }
+  return `${rawHtml}${captureScript}`;
+}
 
 interface PostCreatorModalProps {
   open: boolean;
@@ -49,9 +83,56 @@ export function PostCreatorModal({
   const [productType, setProductType] = useState<ProductType>('article');
   const [preview, setPreview] = useState('');
   const [gameUrl, setGameUrl] = useState('');
+  const [genre, setGenre] = useState('');
+  const [interactiveHtml, setInteractiveHtml] = useState('');
+  const [interactiveLabel, setInteractiveLabel] = useState('');
+  const [pendingFile, setPendingFile] = useState<{
+    fileName: string;
+    mimeType: string;
+    base64: string;
+  } | null>(null);
+  const [existingAssets, setExistingAssets] = useState<ProductAssetSummary[]>([]);
+  const [loadingAssets, setLoadingAssets] = useState(false);
+  const [loadedInteractiveAssetId, setLoadedInteractiveAssetId] = useState<string | null>(null);
+  const [interactiveDirty, setInteractiveDirty] = useState(false);
 
   const [showAiDrawer, setShowAiDrawer] = useState(false);
   const [aiPrompt, setAiPrompt] = useState('');
+  const previewFrameRef = useRef<HTMLIFrameElement | null>(null);
+  const coverImageRef = useRef(coverImage);
+  coverImageRef.current = coverImage;
+
+  const capturePreviewSrcDoc = useMemo(
+    () => (interactiveHtml.trim() ? buildCapturePreviewHtml(interactiveHtml) : ''),
+    [interactiveHtml]
+  );
+
+  useEffect(() => {
+    if (!open) return;
+    const handleMessage = (event: MessageEvent) => {
+      if (!previewFrameRef.current || event.source !== previewFrameRef.current.contentWindow) return;
+      const msg = event.data as { type?: string; dataUrl?: string } | null;
+      if (!msg?.type) return;
+      if (msg.type === 'companion:canvas-captured' && typeof msg.dataUrl === 'string') {
+        setCoverImage(msg.dataUrl);
+        notify('Thumbnail captured', 'Game canvas snapshot set as the cover image.', 'success');
+      } else if (
+        msg.type === 'companion:canvas-auto' &&
+        typeof msg.dataUrl === 'string' &&
+        !coverImageRef.current.trim()
+      ) {
+        setCoverImage(msg.dataUrl);
+      } else if (msg.type === 'companion:canvas-error') {
+        notify(
+          'Thumbnail capture blocked',
+          'This bundle uses external images that restrict snapshot export. Upload a cover screenshot manually.',
+          'info'
+        );
+      }
+    };
+    window.addEventListener('message', handleMessage);
+    return () => window.removeEventListener('message', handleMessage);
+  }, [open, notify]);
   const [generating, setGenerating] = useState(false);
   const [previewMode, setPreviewMode] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -80,6 +161,46 @@ export function PostCreatorModal({
       setGameUrl(
         typeof initialPost.metadata?.gameUrl === 'string' ? initialPost.metadata.gameUrl : ''
       );
+      setGenre(typeof initialPost.metadata?.genre === 'string' ? initialPost.metadata.genre : '');
+      setInteractiveHtml('');
+      setInteractiveLabel('');
+      setLoadedInteractiveAssetId(null);
+      setInteractiveDirty(false);
+      setPendingFile(null);
+      setExistingAssets([]);
+      setLoadingAssets(true);
+
+      let cancelled = false;
+      api
+        .listPostAssets(initialPost.id)
+        .then(async (res) => {
+          if (cancelled) return;
+          setExistingAssets(res.assets);
+          const primaryInteractive = res.assets.find((a) => a.assetKind === 'interactive_html');
+          if (primaryInteractive) {
+            try {
+              const access = await api.getPostAssetAccess(initialPost.id, primaryInteractive.id);
+              if (!cancelled && access.html) {
+                setInteractiveHtml(access.html);
+                setInteractiveLabel(primaryInteractive.label);
+                setLoadedInteractiveAssetId(primaryInteractive.id);
+                setInteractiveDirty(false);
+              }
+            } catch {
+              // Keep asset listed even if preview fetch fails
+            }
+          }
+        })
+        .catch(() => {
+          if (!cancelled) setExistingAssets([]);
+        })
+        .finally(() => {
+          if (!cancelled) setLoadingAssets(false);
+        });
+
+      return () => {
+        cancelled = true;
+      };
     } else {
       setTitle('');
       setContent('');
@@ -96,6 +217,14 @@ export function PostCreatorModal({
       setProductType('article');
       setPreview('');
       setGameUrl('');
+      setGenre('');
+      setInteractiveHtml('');
+      setInteractiveLabel('');
+      setLoadedInteractiveAssetId(null);
+      setInteractiveDirty(false);
+      setPendingFile(null);
+      setExistingAssets([]);
+      setLoadingAssets(false);
     }
   }, [open, initialPost]);
 
@@ -116,6 +245,65 @@ export function PostCreatorModal({
       }
     };
     reader.readAsDataURL(file);
+  };
+
+  const handleInteractiveFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) {
+      setError('Interactive HTML file must be under 2 MB.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setInteractiveHtml(reader.result);
+        setInteractiveLabel(file.name.replace(/\.html?$/i, ''));
+        setInteractiveDirty(true);
+        setError('');
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  const handleProtectedAssetFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > 4 * 1024 * 1024) {
+      setError('Protected download file must be under 4 MB.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setPendingFile({
+          fileName: file.name,
+          mimeType: file.type || 'application/octet-stream',
+          base64: reader.result,
+        });
+        setError('');
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleDeleteExistingAsset = async (assetId: string) => {
+    if (!initialPost) return;
+    try {
+      await api.deletePostAsset(initialPost.id, assetId);
+      setExistingAssets((prev) => prev.filter((a) => a.id !== assetId));
+      if (loadedInteractiveAssetId === assetId) {
+        setLoadedInteractiveAssetId(null);
+        setInteractiveHtml('');
+        setInteractiveLabel('');
+        setInteractiveDirty(false);
+      }
+      notify('Asset removed', 'Protected file detached from this product.', 'info');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to remove asset.');
+    }
   };
 
   const handleAiGenerate = async () => {
@@ -150,6 +338,13 @@ export function PostCreatorModal({
     setSubmitting(true);
     setError('');
     try {
+      const metadata: ProductMetadata = {};
+      if (gameUrl.trim()) metadata.gameUrl = gameUrl.trim();
+      if (genre.trim()) metadata.genre = genre.trim();
+      if (interactiveHtml.trim() || existingAssets.some((a) => a.assetKind === 'interactive_html')) {
+        metadata.hasInteractive = true;
+      }
+
       const payload: PostInput = {
         title: title.trim(),
         content: content.trim(),
@@ -164,12 +359,40 @@ export function PostCreatorModal({
         isFeatured,
         productType,
         preview: preview.trim() || undefined,
-        metadata: gameUrl.trim() ? { gameUrl: gameUrl.trim() } : undefined,
+        metadata: Object.keys(metadata).length > 0 ? metadata : undefined,
       };
 
       const res = initialPost
         ? await api.updatePost(initialPost.id, payload)
         : await api.createPost(payload);
+
+      if (interactiveDirty && interactiveHtml.trim()) {
+        if (initialPost && loadedInteractiveAssetId) {
+          await api.deletePostAsset(initialPost.id, loadedInteractiveAssetId).catch(() => {});
+        }
+        await api.createPostAsset(res.post.id, {
+          assetKind: 'interactive_html',
+          label: interactiveLabel.trim() || `${res.post.title} (Interactive)`,
+          inlineHtml: interactiveHtml.trim(),
+          mimeType: 'text/html; charset=utf-8',
+          isPrimary: true,
+        });
+      }
+
+      if (pendingFile) {
+        const kind = pendingFile.mimeType.startsWith('audio/')
+          ? 'audio'
+          : pendingFile.mimeType.startsWith('image/')
+          ? 'image'
+          : 'download_zip';
+        await api.createPostAsset(res.post.id, {
+          assetKind: kind,
+          label: pendingFile.fileName,
+          fileBase64: pendingFile.base64,
+          fileName: pendingFile.fileName,
+          mimeType: pendingFile.mimeType,
+        });
+      }
 
       notify(
         initialPost
@@ -401,28 +624,202 @@ export function PostCreatorModal({
                 </div>
               </div>
 
-              {productType === 'game' && (
-                <div>
-                  <label className="block text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                    Playable build URL (https, optional)
-                  </label>
-                  <input
-                    type="url"
-                    value={gameUrl}
-                    onChange={(e) => setGameUrl(e.target.value)}
-                    placeholder="https://play.example.com/your-game"
-                    className="mt-1.5 w-full rounded-md border px-3 py-2 text-xs outline-none"
-                    style={{
-                      backgroundColor: 'var(--bg-canvas)',
-                      borderColor: 'var(--border-hairline)',
-                      color: 'var(--text-primary)',
-                    }}
-                  />
-                  <p className="mt-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                    Buyers get a “Play” button after unlocking. Use a private, signed URL for real builds.
-                  </p>
+              {(productType === 'game' || productType === 'lesson') && (
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                      External playable URL (https, optional)
+                    </label>
+                    <input
+                      type="url"
+                      value={gameUrl}
+                      onChange={(e) => setGameUrl(e.target.value)}
+                      placeholder="https://play.example.com/iqra-level-1"
+                      className="mt-1.5 w-full rounded-md border px-3 py-2 text-xs outline-none"
+                      style={{
+                        backgroundColor: 'var(--bg-canvas)',
+                        borderColor: 'var(--border-hairline)',
+                        color: 'var(--text-primary)',
+                      }}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                      Badge / Genre (optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={genre}
+                      onChange={(e) => setGenre(e.target.value)}
+                      placeholder="e.g. Iqra Animation, Short English, Arcade"
+                      className="mt-1.5 w-full rounded-md border px-3 py-2 text-xs outline-none"
+                      style={{
+                        backgroundColor: 'var(--bg-canvas)',
+                        borderColor: 'var(--border-hairline)',
+                        color: 'var(--text-primary)',
+                      }}
+                    />
+                  </div>
                 </div>
               )}
+
+              {/* Protected Interactive HTML5 Bundle & Private Storage File Upload */}
+              <div
+                className="space-y-3 rounded-lg border p-3.5"
+                style={{
+                  backgroundColor: 'var(--bg-canvas)',
+                  borderColor: 'var(--border-hairline)',
+                }}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
+                    <Code2 className="h-3.5 w-3.5" />
+                    <span>Protected Interactive Bundle &amp; Downloads (buyers only)</span>
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <label
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-semibold"
+                      style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-primary)' }}
+                    >
+                      <Upload className="h-3 w-3" />
+                      <span>Load .html</span>
+                      <input
+                        type="file"
+                        accept=".html,.htm,text/html"
+                        onChange={handleInteractiveFileChange}
+                        className="hidden"
+                      />
+                    </label>
+                    <label
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-semibold"
+                      style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-primary)' }}
+                    >
+                      <FileArchive className="h-3 w-3" />
+                      <span>Attach ZIP / Audio</span>
+                      <input
+                        type="file"
+                        accept=".zip,.mp3,.wav,.ogg,.pdf,application/zip,application/x-zip-compressed,audio/*"
+                        onChange={handleProtectedAssetFileChange}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                <textarea
+                  rows={3}
+                  value={interactiveHtml}
+                  onChange={(e) => {
+                    setInteractiveHtml(e.target.value);
+                    setInteractiveDirty(true);
+                  }}
+                  placeholder={
+                    loadingAssets
+                      ? 'Loading existing interactive bundle…'
+                      : 'Load your compiled .html game/lesson file above or paste self-contained HTML5/Canvas/SVG code…'
+                  }
+                  className="w-full rounded-md border px-3 py-2 font-mono text-[11px] leading-relaxed outline-none"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-hairline)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+
+                {capturePreviewSrcDoc && (
+                  <div
+                    className="overflow-hidden rounded-lg border"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-hairline)',
+                    }}
+                  >
+                    <div
+                      className="flex items-center justify-between gap-2 border-b px-3 py-2"
+                      style={{ borderColor: 'var(--border-hairline)' }}
+                    >
+                      <span className="text-[11px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+                        Live Game Preview (auto-captures thumbnail)
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          previewFrameRef.current?.contentWindow?.postMessage(
+                            { type: 'companion:capture-canvas' },
+                            '*'
+                          )
+                        }
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-opacity hover:opacity-80"
+                        style={{
+                          borderColor: 'var(--border-hairline)',
+                          color: 'var(--accent-brand)',
+                        }}
+                      >
+                        <Camera className="h-3 w-3" />
+                        <span>Capture Thumbnail</span>
+                      </button>
+                    </div>
+                    <iframe
+                      ref={previewFrameRef}
+                      title="Game thumbnail preview"
+                      srcDoc={capturePreviewSrcDoc}
+                      sandbox="allow-scripts allow-forms"
+                      className="h-56 w-full border-0 bg-white"
+                    />
+                  </div>
+                )}
+
+                {pendingFile && (
+                  <div className="flex items-center justify-between text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                    <span>Ready to upload to private storage: <strong>{pendingFile.fileName}</strong></span>
+                    <button
+                      type="button"
+                      onClick={() => setPendingFile(null)}
+                      className="cursor-pointer underline"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                )}
+
+                {loadingAssets && (
+                  <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                    Loading attached files (.html, .zip, audio)…
+                  </p>
+                )}
+
+                {existingAssets.length > 0 && (
+                  <div className="space-y-1.5 pt-1">
+                    <p className="text-[11px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                      Attached protected assets ({existingAssets.length})
+                    </p>
+                    {existingAssets.map((a) => (
+                      <div
+                        key={a.id}
+                        className="flex items-center justify-between rounded border px-2.5 py-1.5 text-[11px]"
+                        style={{
+                          backgroundColor: 'var(--bg-surface)',
+                          borderColor: 'var(--border-hairline)',
+                          color: 'var(--text-primary)',
+                        }}
+                      >
+                        <span className="truncate">
+                          {a.label} <span style={{ color: 'var(--text-secondary)' }}>({a.assetKind})</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteExistingAsset(a.id)}
+                          className="cursor-pointer p-1"
+                          style={{ color: 'var(--status-error)' }}
+                          aria-label={`Delete ${a.label}`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
 
               <div>
                 <label className="block text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
@@ -530,6 +927,18 @@ export function PostCreatorModal({
                       />
                     </label>
                   </div>
+                  {coverImage.trim() && (
+                    <div
+                      className="mt-2 overflow-hidden rounded-md border"
+                      style={{ borderColor: 'var(--border-hairline)' }}
+                    >
+                      <img
+                        src={coverImage}
+                        alt="Cover preview"
+                        className="h-24 w-full object-cover"
+                      />
+                    </div>
+                  )}
                 </div>
 
                 <div>

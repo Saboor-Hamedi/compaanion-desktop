@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
-import { Bookmark, BookOpen, Heart, LockOpen, LogOut, Settings } from 'lucide-react';
+import { Bookmark, Heart, LockOpen, LogOut, Settings } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.tsx';
-import { CURRICULUM_LESSONS, loadCompletedLessonIds } from '../../data/lessons.ts';
 import type { Post } from '../../types/index.ts';
 import { formatPrice, timeAgo } from '../../utils/format.ts';
 import { ROLE_META } from '../../utils/roles.ts';
@@ -12,7 +11,6 @@ interface ProfileViewProps {
   onOpenPost: (post: Post) => void;
   onNavigateSettings: () => void;
   onNavigateAuth: () => void;
-  onNavigateLessons: () => void;
 }
 
 export function ProfileView({
@@ -21,12 +19,10 @@ export function ProfileView({
   onOpenPost,
   onNavigateSettings,
   onNavigateAuth,
-  onNavigateLessons,
 }: ProfileViewProps) {
   const { user, logout } = useAuth();
   const [libraryTab, setLibraryTab] = useState<'saved' | 'purchased' | 'liked'>('saved');
 
-  const completedLessons = loadCompletedLessonIds();
   const savedPosts = posts.filter((p) => bookmarkedIds.includes(p.id));
   const purchasedPosts = posts.filter((p) => p.hasPurchased);
   const likedPosts = posts.filter((p) => p.isLiked);
@@ -148,14 +144,9 @@ export function ProfileView({
         </div>
       </section>
 
-      {/* 4-column Reading & Learning KPI Strip */}
-      <section className="mt-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
+      {/* 3-column Library KPI Strip */}
+      <section className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
         {[
-          {
-            label: 'Lessons Completed',
-            value: `${completedLessons.length}/${CURRICULUM_LESSONS.length}`,
-            icon: BookOpen,
-          },
           { label: 'Saved Bookmarks', value: String(savedPosts.length), icon: Bookmark },
           { label: 'Unlocked Editions', value: String(purchasedPosts.length), icon: LockOpen },
           { label: 'Liked Articles', value: String(likedPosts.length), icon: Heart },
@@ -177,46 +168,6 @@ export function ProfileView({
             </p>
           </div>
         ))}
-      </section>
-
-      {/* Weekly Learning Goal */}
-      <section
-        className="mt-6 rounded-xl border p-6"
-        style={{
-          backgroundColor: 'var(--bg-surface)',
-          borderColor: 'var(--border-hairline)',
-        }}
-      >
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h2 className="font-serif text-lg font-semibold" style={{ color: 'var(--text-primary)' }}>
-              Weekly Learning Goal
-            </h2>
-            <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-              Complete 3 structured lessons this week to keep your reading momentum steady.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onNavigateLessons}
-            className="cursor-pointer text-xs font-semibold underline underline-offset-4"
-            style={{ color: 'var(--accent-brand)' }}
-          >
-            Continue Curriculum
-          </button>
-        </div>
-        <div
-          className="mt-4 h-2 w-full overflow-hidden rounded-full"
-          style={{ backgroundColor: 'var(--bg-muted)' }}
-        >
-          <div
-            className="h-full transition-all duration-300"
-            style={{
-              width: `${Math.min(100, Math.round((completedLessons.length / 3) * 100))}%`,
-              backgroundColor: 'var(--accent-brand)',
-            }}
-          />
-        </div>
       </section>
 
       {/* Personal Reading Library */}

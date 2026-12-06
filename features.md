@@ -71,7 +71,9 @@ PORT=3000
 SESSION_SECRET=<at least 16 chars>          # HMAC signing key for sessions
 SUPABASE_URL=https://<project>.supabase.co  # EXPO_PUBLIC_SUPABASE_URL also accepted
 SUPABASE_SERVICE_ROLE_KEY=<service role key>
-APP_URL=https://your-public-app            # used for PayPal return URLs + AI citations
+SUPABASE_ASSETS_BUCKET=product-assets        # private Storage bucket for paid product files
+SIGNED_URL_TTL_SECONDS=300                   # 60..900s TTL for signed asset URLs
+APP_URL=https://your-public-app              # used for PayPal return URLs + AI citations
 PAYPAL_CLIENT_ID=...
 PAYPAL_CLIENT_SECRET=...
 PAYPAL_MODE=sandbox | live
@@ -155,10 +157,15 @@ friendly "try again in N minutes" error.
 
 ### Client session storage
 
-- The token is held **in memory only** (`src/services/api.ts`), not in localStorage. Reload/restart
-  requires signing in again. (If the phone app needs persistence, use secure storage **and** keep
-  revocation semantics; do not weaken the server.)
-- On `401`, clear the session and route to auth.
+- The session token is persisted in `localStorage` (`companion_session_token`, with cached display
+  profile `companion_session_user`) in `src/services/api.ts` so users stay signed in across page
+  refreshes and app restarts. (On phone, use Capacitor Preferences/Secure Storage with the same
+  semantics.)
+- On startup, `AuthProvider` validates any persisted token against `GET /api/auth/profile` to
+  refresh the 7-day JWT and re-sync the server-authoritative role.
+- On `401`, logout, password change, or account deletion, clear the persisted token immediately.
+- **Server requirement:** keep a fixed `SESSION_SECRET` (≥ 16 chars) in `.env` so persisted tokens
+  remain valid across server restarts.
 
 ### Logout / login UX
 
@@ -189,9 +196,11 @@ type ProductType = 'article' | 'lesson' | 'game';
 type StoreSort = 'newest' | 'price-low' | 'price-high';
 
 interface ProductMetadata {
-  lessonId?: string;   // lesson pack: curriculum lesson to open
-  gameUrl?: string;    // game: https playable build (buyers only see this)
-  genre?: string;      // free-form badge, e.g. "Word puzzle"
+  lessonId?: string;        // lesson pack: curriculum lesson to open
+  gameUrl?: string;         // game/lesson: https playable build (buyers only; stripped in previews)
+  demoUrl?: string;         // optional public preview URL (safe before purchase)
+  genre?: string;           // free-form badge, e.g. "Iqra Animation", "Short English", "Arcade Game"
+  hasInteractive?: boolean; // true when an interactive HTML5 bundle is attached
   [key: string]: unknown;
 }
 ```
@@ -235,8 +244,28 @@ canViewFullContent({price, hasPurchased, isAuthor, role}):
 - `buildProductPreview(content, explicitPreview)`:
   - if the author wrote `preview`, return it verbatim;
   - otherwise return a plain-text excerpt of the content, max **320 characters**.
-- The repository applies this on **every** list and detail response. The client must never compute
+- `sanitizeMetadataForPreview(metadata)`:
+  - strips buyer-only fields (`gameUrl`, etc.) from `metadata` on locked products while keeping
+    safe public badges (`genre`, `demoUrl`, `template`, `hasInteractive`).
+- The repository applies both on **every** list and detail response. The client must never compute
   access; it only displays `isPreview`.
+
+### Protected product assets (`public.product_assets` + Private Storage)
+
+- Paid interactive HTML5 bundles (Iqra animations, Short English widgets, mini-games, website
+  templates) and downloadable files (`.zip`, `.mp3`, `.wav`, `.pdf`) live in `public.product_assets`
+  with binary files stored in the **private** Supabase Storage bucket `product-assets` (and
+  SHA-256 hashed on upload). Migration: `supabase/migrations/20261206_product_assets.sql` (also in
+  `supabase/schema.sql`).
+- `GET /api/post/:id/assets` returns descriptors only (`id`, `assetKind`, `label`, `mimeType`,
+  `sizeBytes`, `sha256`, `isPrimary`, `locked`) — never storage paths, signed URLs, or HTML.
+- `GET /api/post/:id/asset/:assetId/access` re-checks `canViewFullContent` on the server:
+  - locked non-owners → `403`.
+  - entitled viewers → short-lived signed URL (`createSignedUrl`, default 300 s, `Cache-Control: private, no-store`) or `inline_html`.
+- `POST /api/post/:id/assets` (`posts:update`) and `DELETE /api/post/:id/asset/:assetId`
+  (`posts:delete`) let admins and managers attach/remove bundles and files.
+- Degrades gracefully if the migration is not yet applied (`assetsModelReady: false` in
+  `/api/system/status`).
 
 ### Server degradation
 
@@ -323,9 +352,17 @@ canViewFullContent({price, hasPurchased, isAuthor, role}):
 ### Unlocked state
 
 - Full Markdown body, drop cap, audio reader, optional YouTube embed.
-- Games show `Play <title>` linking to `metadata.gameUrl` when present (buyers only).
-- After a successful purchase, **re-fetch the post** so the full body loads immediately
-  (`handleUnlocked`).
+- `InteractiveProductPlayer` mounts **only when unlocked**:
+  - renders attached `interactive_html` / `external_bundle` assets (games, Iqra animations, Short
+    English widgets) inside a strictly sandboxed `<iframe>`
+    (`sandbox="allow-scripts allow-forms allow-pointer-lock"`, no `allow-same-origin`,
+    `referrerPolicy="no-referrer"`) served via single-use 60 s `/api/asset-frame/:token` URLs
+    (burns on first read; no Open/Save HTML buttons so buyers play strictly inside Companion);
+  - lets buyers play `metadata.gameUrl` inline or externally;
+  - lists attached protected downloads (`download_zip`, `audio`, `image`) and fetches a fresh
+    short-lived signed URL on demand when clicked.
+- After a successful purchase, **re-fetch the post** so the full body and protected assets load
+  immediately (`handleUnlocked`).
 
 ### Cards (`PostCard`)
 
@@ -350,7 +387,9 @@ Fields:
 | Headline | required |
 | Body (Markdown) | required |
 | Product type | `Articles` / `Lessons` / `Games` selector |
-| Playable build URL | shown only for games; https only; stored as `metadata.gameUrl` |
+| Playable build URL | shown for games and lessons; https only; stored as `metadata.gameUrl` (stripped for locked buyers) |
+| Badge / Genre | optional badge for games/lessons (`metadata.genre`) |
+| Protected Interactive HTML5 & Downloads | upload compiled `.html` game/lesson (≤ 2 MB, stored in Private Storage with auto/manual `<canvas>` thumbnail capture) or attach `.zip`/audio/PDF (≤ 4 MB); buyers only |
 | Teaser for locked buyers | optional; if blank the server derives a ~320-char excerpt |
 | Category | `Study Notes`, `Discussion`, `Question`, `Resources`, `Tips` |
 | Visibility | `public` / `private` |
@@ -365,13 +404,10 @@ Success toasts: `Product updated`, `Article published`, or `Product published`.
 
 ---
 
-## 8. Lessons
+## 8. Lessons (Store products only)
 
-`LessonsView` is a built-in interactive curriculum (separate from paid lesson *products* in the
-Store). It has categories, per-lesson steps, multiple-choice checks, progress persist in local
-storage, and a completion percentage. It is public to everyone. A paid `lesson` product may later
-reference a curriculum lesson via `metadata.lessonId`, but the current build sells lesson packs as
-post bodies.
+The standalone `Interactive Lessons` curriculum tab has been removed. All lessons (Iqra, Short
+English, etc.) are published and sold as `lesson` products inside the Store.
 
 ---
 
@@ -522,8 +558,7 @@ route state, so navigating from any of them behaves identically.
   parallel to the titlebar (which starts at x = 35px at `md`+, and the content column carries a
   matching left margin in `App.tsx`). Being fixed, it **never moves while scrolling**. On macOS
   the bar gets top clearance (`is-mac` padding) for the native traffic lights.
-- Primary group, in order: `Editorial Feed`, `The Store`, `Interactive Lessons`,
-  `AI Reading Tutor` (admin only), `Profile & Library`.
+- Primary group, in order: `Profile & Library` (at the very top, showing the user's profile picture/initial), `Editorial Feed`, `The Store`.
 - Contextual group below a divider — **persistent, it never closes**:
   - Feed categories with icons: `All`, `Study Notes`, `Discussion`, `Question`, `Resources`, `Tips`.
   - Store types with icons: `All products`, `Articles`, `Lesson packs`, `Games`.
@@ -532,8 +567,9 @@ route state, so navigating from any of them behaves identically.
     Interactive Lessons (or anything else) must never collapse the tabs; that was a bug. Selecting
     a category/type while on another route also navigates to that surface, so the tabs stay
     functional from anywhere.
-- Bottom group: `Publish a product` (managers/admins), then `Settings & Administration` (signed in)
-  or `Sign in` (guest) — the activity bar is the canonical home of Sign-in (the titlebar has none).
+- Bottom group: `Publish a product` (managers/admins), `Settings & Administration` (signed in)
+  or `Sign in` (guest), then `AI Reading Tutor` (admin only, at the very bottom) — the activity bar
+  is the canonical home of Sign-in (the titlebar has none).
 - Each button is a 27 px tile (23 px for categories) with 15/13 px icons, an active surface + a
   3 px accent rail flush with the bar's left edge; hover/focus reveals a right-side flyout label.
   Icons are `lucide-react`. On windows shorter than 560px the bar scrolls internally (tooltips
@@ -554,7 +590,7 @@ route state, so navigating from any of them behaves identically.
   keeps its text label (it widens via `flex-grow`); the rest are icon-only with `aria-label`s.
   Items are 48 px touch targets with 20 px icons and 10 px labels; the active item gets a
   recessed surface, accent icon, and a 3 px accent bar on its top edge.
-- Items in order: `Feed`, `Store`, `Lessons`, `AI Tutor` (admin only), `Profile`. Settings is
+- Items in order: `Profile`, `Feed`, `Store`, `AI Tutor` (admin only, at the end). Settings is
   intentionally **not** in the dock to keep it small; it is reached from the titlebar account pill →
   Profile → Settings, or via the command palette (`Mod+,`).
 - A trailing accent primary action with a short text label (dropped on narrow/dense islands,
@@ -599,9 +635,8 @@ route state, so navigating from any of them behaves identically.
 | `Mod+K` | Command palette |
 | `Mod+1` | Feed |
 | `Mod+2` | Store |
-| `Mod+3` | Lessons |
-| `Mod+4` | AI Tutor (admin only) |
-| `Mod+5` | Profile |
+| `Mod+3` | AI Tutor (admin only) |
+| `Mod+4` | Profile |
 | `Mod+,` | Settings |
 | `Mod+Shift+L` | Cycle reading theme (paper → warm → night) |
 | `Mod+N` | New article (managers/admins) |
@@ -644,6 +679,25 @@ Links: Feed, Store, Lessons, AI Tutor (admin only), Command Palette, Settings & 
 `GET /api/post/:id` returns the full body only for: free, purchased, author, manager, admin.
 Otherwise `content` is the teaser and `isPreview` is `true`.
 
+### Protected Product Assets
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| GET | `/api/post/:id/assets` | optional | list asset descriptors (no URLs/HTML) |
+| GET | `/api/post/:id/asset/:assetId/access` | optional | entitlement-gated signed URL or inline HTML (`403` when locked) |
+| POST | `/api/post/:id/assets` | `posts:update` | attach interactive HTML5 bundle or upload file to Private Storage |
+| DELETE | `/api/post/:id/asset/:assetId` | `posts:delete` | remove asset row and Private Storage object |
+
+### Neural Text-to-Speech (`msedge-tts`)
+
+| Method | Path | Auth | Purpose |
+|---|---|---|---|
+| GET | `/api/tts/voices` | public | curated natural neural voices (English, Arabic, Indonesian, Persian) |
+| POST / GET | `/api/tts/speak` | public | synthesizes `audio/mpeg` MP3 via Edge Neural TTS with LRU caching |
+
+- `AudioReaderBar` / `usePostAudio` stream natural neural MP3s with next-chunk prefetching, voice selection (persisted in `localStorage`), live speed control, and automatic browser-speech fallback when offline.
+- Sandboxed interactive lessons (`InteractiveProductPlayer` + `/api/asset-frame/:token`) intercept `speechSynthesis.speak(...)` via `postMessage` and route it through `/api/tts/speak` so English flashcards and Iqra lessons use neural voices automatically.
+
 ### Search history
 
 | Method | Path | Auth |
@@ -670,7 +724,8 @@ Otherwise `content` is the teaser and `isPreview` is `true`.
   paypalMeHandle: string,
   aiConfigured: boolean,
   aiProvider: string,          // e.g. "supabase-edge:companion-deepseek-ai"
-  productModelReady: boolean   // false until the product migration is applied
+  productModelReady: boolean,  // false until the product migration is applied
+  assetsModelReady: boolean    // false until the product_assets migration is applied
 }
 ```
 
@@ -678,7 +733,8 @@ Otherwise `content` is the teaser and `isPreview` is `true`.
 
 ## 13. Visual / design language
 
-- Editorial, serif headings; clean sans body; Markdown rendering with drop caps.
+- Clean modern sans-serif typography: `Plus Jakarta Sans` for headings and titles, `Inter` for
+  body and UI copy, `JetBrains Mono` for prices and code (no curved display serifs).
 - Three reading themes: **paper**, **warm**, **night**, driven by CSS variables:
   `--bg-canvas`, `--bg-surface`, `--bg-muted`, `--text-primary`, `--text-secondary`,
   `--text-inverse`, `--border-hairline`, `--accent-brand`, `--accent-ink`, `--status-error`,
@@ -763,13 +819,16 @@ server.ts                        Express bootstrap, port 3000, graceful reuse
 server/config/env.ts             Supabase/PayPal/AI env resolution
 server/services/rbac.ts          permissions + requirePermission
 server/services/session.ts       HMAC session tokens + revocation
-server/services/entitlements.ts  paywall source of truth + teaser
+server/services/entitlements.ts  paywall source of truth + teaser + preview metadata sanitizer
+server/services/assets.ts        private Supabase Storage + signed URLs + SHA-256 + HTML5 bundles
+server/services/tts.ts           Edge Neural TTS (msedge-tts) + LRU MP3 cache
 server/services/ai.ts            DeepSeek RAG pipeline
 server/services/paypal.ts        live/sandbox/preview checkout
-server/routes/{posts,ai,auth,payments,admin,search}.ts
+server/routes/{posts,assets,tts,ai,auth,payments,admin,search}.ts
 server/db/repository.ts          product-aware queries, gating, sort/filter
 supabase/schema.sql              canonical schema (idempotent)
 supabase/migrations/20261206_products.sql
+supabase/migrations/20261206_product_assets.sql
 src/types/index.ts               ProductType, ProductMetadata, Post, SystemStatus
 src/services/api.ts              typed API client + in-memory token
 src/utils/products.ts            type meta, isProductLocked, price label
@@ -782,21 +841,23 @@ src/components/desktop/CommandPalette.tsx
 src/components/views/StoreView.tsx
 src/components/views/AiTutorView.tsx
 src/components/views/LessonsView.tsx
-src/components/posts/{PostCard,PostDetailView,PostCreatorModal}.tsx
+src/components/posts/{PostCard,PostDetailView,PostCreatorModal,InteractiveProductPlayer}.tsx
 src/components/ui/MarkdownContent.tsx   in-app citation links
 tests/companion.test.ts
 ```
 
 ---
 
-## 17. Future layer (do not implement yet, but design around it)
+## 17. Future layer (next DRM milestones)
 
-Planned DRM for paid assets, in order:
+Implemented in the current build:
+- ✅ **Private Supabase Storage (`product-assets` bucket) + short-lived signed URLs** (`GET /api/post/:id/asset/:assetId/access`, default 300 s TTL) and **SHA-256 integrity hashes** on every uploaded asset.
 
-1. **Private Supabase Storage + short-lived signed URLs** for game builds and lesson assets.
-2. **Encrypted per-product bundles** decrypted client-side only after entitlement.
-3. **Per-user watermarking** of downloads.
-4. **License tokens with offline grace** and **SHA-256 integrity** checks.
+Remaining planned DRM upgrades, in order:
+
+1. **Encrypted per-product bundles** decrypted client-side only after entitlement.
+2. **Per-user watermarking** of downloads.
+3. **License tokens with offline grace** for cached desktop/phone bundles.
 
 These build on the existing entitlement helper and must keep the same server-authoritative rule:
 no entitlement, no key, no content.

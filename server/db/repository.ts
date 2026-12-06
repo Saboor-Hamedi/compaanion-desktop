@@ -16,6 +16,7 @@ import {
   buildProductPreview,
   canViewFullContent,
   normalizeProductType,
+  sanitizeMetadataForPreview,
 } from '../services/entitlements.ts';
 import type {
   AdminAnalytics,
@@ -148,7 +149,9 @@ function mapSupabasePost(
     isLiked: likedSet.has(id),
     productType: normalizeProductType(row.product_type),
     preview: explicitPreview,
-    metadata: toProductMetadata(row.metadata),
+    metadata: fullContent
+      ? toProductMetadata(row.metadata)
+      : sanitizeMetadataForPreview(toProductMetadata(row.metadata)),
     isPreview: !fullContent,
   };
 }
@@ -197,7 +200,9 @@ function mapLocalPost(row: StoredPost, userId?: string, role?: UserRole): Post {
     isLiked,
     productType: normalizeProductType(row.product_type),
     preview: explicitPreview,
-    metadata: toProductMetadata(row.metadata),
+    metadata: fullContent
+      ? toProductMetadata(row.metadata)
+      : sanitizeMetadataForPreview(toProductMetadata(row.metadata)),
     isPreview: !fullContent,
   };
 }

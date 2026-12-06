@@ -5,6 +5,9 @@ import type {
   ManagedUser,
   Post,
   PostInput,
+  ProductAssetAccess,
+  ProductAssetKind,
+  ProductAssetSummary,
   ProductType,
   StoreSort,
   SystemStatus,
@@ -13,14 +16,65 @@ import type {
 } from '../types/index.ts';
 import { resolveApiBaseUrl } from './desktop.ts';
 
-let memoryToken: string | null = null;
+const SESSION_TOKEN_STORAGE_KEY = 'companion_session_token';
+const SESSION_USER_STORAGE_KEY = 'companion_session_user';
+
+function readStoredToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(SESSION_TOKEN_STORAGE_KEY);
+    return raw && raw.trim() ? raw.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+let memoryToken: string | null = readStoredToken();
 
 export function setMemoryAuthToken(token: string | null) {
   memoryToken = token;
+  if (typeof window === 'undefined') return;
+  try {
+    if (token) {
+      window.localStorage.setItem(SESSION_TOKEN_STORAGE_KEY, token);
+    } else {
+      window.localStorage.removeItem(SESSION_TOKEN_STORAGE_KEY);
+      window.localStorage.removeItem(SESSION_USER_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage restrictions
+  }
 }
 
 export function getMemoryAuthToken(): string | null {
   return memoryToken;
+}
+
+export function getStoredSessionUser(): UserProfile | null {
+  if (typeof window === 'undefined' || !memoryToken) return null;
+  try {
+    const raw = window.localStorage.getItem(SESSION_USER_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as UserProfile;
+    return parsed && typeof parsed.id === 'string' && typeof parsed.email === 'string'
+      ? parsed
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredSessionUser(user: UserProfile | null) {
+  if (typeof window === 'undefined') return;
+  try {
+    if (user && memoryToken) {
+      window.localStorage.setItem(SESSION_USER_STORAGE_KEY, JSON.stringify(user));
+    } else {
+      window.localStorage.removeItem(SESSION_USER_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage restrictions
+  }
 }
 
 async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
@@ -48,7 +102,9 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
       typeof data.error === 'string' && data.error
         ? data.error
         : `Request failed (${res.status})`;
-    throw new Error(message);
+    const err = new Error(message) as Error & { status?: number };
+    err.status = res.status;
+    throw err;
   }
 
   return data as T;
@@ -156,6 +212,42 @@ export const api = {
 
   toggleLike(id: string): Promise<{ success: boolean; isLiked: boolean; likes: number }> {
     return request(`/api/post/${encodeURIComponent(id)}/like`, { method: 'POST' });
+  },
+
+  // Protected Product Assets (Interactive HTML5 bundles & Private Storage downloads)
+  listPostAssets(postId: string): Promise<{ assets: ProductAssetSummary[]; locked: boolean }> {
+    return request(`/api/post/${encodeURIComponent(postId)}/assets`);
+  },
+
+  getPostAssetAccess(postId: string, assetId: string): Promise<ProductAssetAccess> {
+    return request(
+      `/api/post/${encodeURIComponent(postId)}/asset/${encodeURIComponent(assetId)}/access`
+    );
+  },
+
+  createPostAsset(
+    postId: string,
+    payload: {
+      assetKind: ProductAssetKind;
+      label: string;
+      inlineHtml?: string;
+      fileBase64?: string;
+      fileName?: string;
+      mimeType?: string;
+      isPrimary?: boolean;
+    }
+  ): Promise<{ success: boolean; asset: ProductAssetSummary }> {
+    return request(`/api/post/${encodeURIComponent(postId)}/assets`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  deletePostAsset(postId: string, assetId: string): Promise<{ success: boolean }> {
+    return request(
+      `/api/post/${encodeURIComponent(postId)}/asset/${encodeURIComponent(assetId)}`,
+      { method: 'DELETE' }
+    );
   },
 
   // Search history

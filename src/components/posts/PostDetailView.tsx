@@ -1,13 +1,14 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   Bookmark,
   Edit3,
   Heart,
   Lock,
-  PlayCircle,
+  Maximize2,
   Share2,
   Trash2,
+  X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.tsx';
 import type { Post } from '../../types/index.ts';
@@ -18,6 +19,7 @@ import { ConfirmModal } from '../ui/ConfirmModal.tsx';
 import { CoverMedia } from '../ui/CoverMedia.tsx';
 import { MarkdownContent } from '../ui/MarkdownContent.tsx';
 import { AudioReaderBar } from './AudioReaderBar.tsx';
+import { InteractiveProductPlayer } from './InteractiveProductPlayer.tsx';
 import { YouTubeEmbed } from './YouTubeEmbed.tsx';
 
 interface PostDetailViewProps {
@@ -50,6 +52,16 @@ export function PostDetailView({
   const { user } = useAuth();
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [lightboxOpen, setLightboxOpen] = useState(false);
+
+  useEffect(() => {
+    if (!lightboxOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLightboxOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [lightboxOpen]);
 
   const canModify = canManagePosts(user);
 
@@ -224,7 +236,24 @@ export function PostDetailView({
       </header>
 
       {(post.coverImage || post.thumbnailStyle) && (
-        <div className="mt-8 overflow-hidden rounded-xl border" style={{ borderColor: 'var(--border-hairline)' }}>
+        <div
+          className={`group relative mt-6 max-w-md overflow-hidden rounded-xl border ${
+            post.coverImage ? 'cursor-zoom-in' : ''
+          }`}
+          style={{ borderColor: 'var(--border-hairline)' }}
+          onClick={() => {
+            if (post.coverImage) setLightboxOpen(true);
+          }}
+          role={post.coverImage ? 'button' : undefined}
+          tabIndex={post.coverImage ? 0 : undefined}
+          aria-label={post.coverImage ? `Open full preview of ${post.title}` : undefined}
+          onKeyDown={(e) => {
+            if (post.coverImage && (e.key === 'Enter' || e.key === ' ')) {
+              e.preventDefault();
+              setLightboxOpen(true);
+            }
+          }}
+        >
           <CoverMedia
             src={post.coverImage}
             alt={post.title}
@@ -233,6 +262,18 @@ export function PostDetailView({
             thumbnailStyle={post.thumbnailStyle}
             className="aspect-[16/9] w-full"
           />
+          {post.coverImage && (
+            <div className="pointer-events-none absolute top-3 right-3 flex items-center gap-1 rounded-full bg-black/65 px-2.5 py-1 text-[11px] font-medium text-white opacity-90 backdrop-blur-xs transition-opacity group-hover:opacity-100">
+              <Maximize2 className="h-3 w-3" />
+              <span>View full</span>
+            </div>
+          )}
+          {isLocked && (post.productType === 'game' || post.metadata?.hasInteractive) && (
+            <div className="pointer-events-none absolute right-3 bottom-3 flex items-center gap-1.5 rounded-full bg-black/70 px-3 py-1.5 text-[11px] font-semibold text-white backdrop-blur-xs">
+              <Lock className="h-3 w-3" />
+              <span>Interactive Preview · Unlock to Play</span>
+            </div>
+          )}
         </div>
       )}
 
@@ -242,17 +283,12 @@ export function PostDetailView({
         <YouTubeEmbed url={post.youtubeUrl} title={post.title} />
       )}
 
-      {!isLocked && post.productType === 'game' && post.metadata?.gameUrl && (
-        <a
-          href={String(post.metadata.gameUrl)}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="mt-6 inline-flex items-center gap-2 rounded-md px-5 py-3 text-sm font-semibold text-white transition-opacity hover:opacity-90"
-          style={{ backgroundColor: typeMeta.accent }}
-        >
-          <PlayCircle className="h-4 w-4" />
-          <span>Play {post.title}</span>
-        </a>
+      {!isLocked && (
+        <InteractiveProductPlayer
+          key={`${post.id}-${post.updatedAt || ''}`}
+          post={post}
+          accentColor={typeMeta.accent}
+        />
       )}
 
       <div className="mt-8">
@@ -316,6 +352,32 @@ export function PostDetailView({
           />
         )}
       </div>
+
+      {lightboxOpen && post.coverImage && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${post.title} full preview`}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4 backdrop-blur-xs"
+          onClick={() => setLightboxOpen(false)}
+        >
+          <button
+            type="button"
+            aria-label="Close preview"
+            onClick={() => setLightboxOpen(false)}
+            className="fixed top-12 right-5 inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full bg-white/15 text-white transition-colors hover:bg-white/25"
+          >
+            <X className="h-5 w-5" />
+          </button>
+          <img
+            src={post.coverImage}
+            alt={post.title}
+            referrerPolicy="no-referrer"
+            onClick={(e) => e.stopPropagation()}
+            className="max-h-[85vh] max-w-[92vw] rounded-xl border border-white/15 object-contain shadow-2xl"
+          />
+        </div>
+      )}
 
       <ConfirmModal
         open={confirmDeleteOpen}

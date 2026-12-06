@@ -2,8 +2,8 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-serif: "Fraunces", Georgia, "Times New Roman", serif;
-  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-serif: "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
@@ -105,19 +105,14 @@ body {
 }
 
 .reader-prose {
-  font-size: calc(1.0625rem * var(--reader-scale, 1));
-  line-height: 1.8;
+  font-size: calc(0.975rem * var(--reader-scale, 1));
+  line-height: 1.75;
 }
 
 .reader-prose > p:first-of-type::first-letter {
-  font-family: var(--font-serif);
-  float: left;
-  font-size: 3.4em;
-  line-height: 0.85;
-  padding-right: 0.14em;
-  padding-top: 0.08em;
-  font-weight: 600;
-  color: var(--text-primary);
+  font-family: inherit;
+  font-weight: inherit;
+  color: inherit;
 }
 
 .text-balance {
