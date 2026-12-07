@@ -104,10 +104,26 @@ jobs:
           npm test
           cargo test --manifest-path src-tauri/Cargo.toml
 
+      - name: Select Production API Mode
+        shell: bash
+        env:
+          VITE_API_BASE_URL: ${{ secrets.VITE_API_BASE_URL || '' }}
+        run: |
+          if [ -n "$VITE_API_BASE_URL" ]; then
+            echo "Remote API mode: VITE_API_BASE_URL secret is set and will be baked into the bundle at build time; the embedded server stays idle."
+          else
+            echo "Embedded server mode: no VITE_API_BASE_URL secret. The installer bundles the API server sidecar (Node runtime + server bundle + env written from the SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY / SESSION_SECRET secrets when set), so the installed app works with no hosted URL."
+          fi
+
       - name: Build Tauri 2.0 Installers
         env:
           APPLE_SIGNING_IDENTITY: '-'
           VITE_API_BASE_URL: ${{ secrets.VITE_API_BASE_URL || '' }}
+          # Embedded-server mode env (written into the sidecar resources at build
+          # time by scripts/prepare-sidecar.mjs; unused in remote mode).
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL || '' }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY || '' }}
+          SESSION_SECRET: ${{ secrets.SESSION_SECRET || '' }}
         run: npx tauri build ${{ matrix.args }}
 
       - name: Package Windows Portable ZIP

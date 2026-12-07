@@ -64,6 +64,24 @@ The client resolves the API base like this (`src/services/desktop.ts`):
 Phone builds must either point at the deployed API via `VITE_API_BASE_URL` **or** ship a reachable
 server URL. Do not hardcode `localhost` on a physical device.
 
+**Production builds bake this value at build time.** Vite env vars are compiled into the bundle; a
+`.env` file sitting next to a finished desktop app or static `dist/` is never read by the client.
+`vite.config.ts` resolves the baked value as: explicit `VITE_API_BASE_URL` (shell / CI secret /
+`.env`) → non-localhost `APP_URL` from `.env` → unset (localhost fallback in Tauri, same-origin on
+web). A production build with neither prints a loud console warning.
+
+**Two production modes.** (a) *Remote mode* — `VITE_API_BASE_URL` set (GitHub secret): baked into
+the bundle and the app talks to the deployed server. (b) *Embedded-server mode* (default; **no URL
+needed**) — `scripts/prepare-sidecar.mjs` bundles the Node runtime + an esbuild server bundle + a
+build-time `.env` into the installer's `resources/server/`; at launch `src-tauri/src/embedded_server.rs`
+probes port 3000 for ~3 s and, finding nothing, spawns the bundled server (API-only via
+`COMPANION_API_ONLY=true`) and stops it on app exit. The frontend targets `localhost:3000` inside
+Tauri either way, and a dev/remote server that already answers is always reused, never duplicated.
+CI writes the sidecar `.env` from the `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` /
+`SESSION_SECRET` secrets; local builds copy the dev `.env`. **Security note:** embedded mode ships
+the service-role key inside the installer — anyone who extracts it has full DB access — so treat
+embedded installers as trusted-only and prefer remote mode for public distribution.
+
 ### Required environment variables (server)
 
 ```
@@ -84,6 +102,15 @@ USE_SUPABASE_EDGE_FUNCTIONS=true
 
 If Supabase is not configured, the server runs in **local-preview mode** with in-memory data.
 If PayPal is not configured, payment runs in **preview mode** (see §9).
+
+**How the server finds `.env`:** `server/config/loadEnv.ts` (the first import in `server.ts`) loads
+`.env` — and `.env.production` when `NODE_ENV=production` — anchored to the project root (next to
+`server.ts` / the bundled `server.js`), not `process.cwd()`. Production launches from any directory
+(PM2, systemd, Docker, `node server.js`) therefore behave identically; real environment variables
+always override file values, and `.env.production` takes precedence over `.env`. `.env` is
+gitignored: on a fresh checkout or host copy it must be recreated from `.env.example` or provided
+as host environment variables, otherwise the server silently runs in local-preview mode
+(`GET /api/system/status` → `databaseMode: "local-preview"`, seed data only).
 
 ---
 
@@ -854,6 +881,10 @@ Otherwise `content` is the teaser and `isPreview` is `true`.
       platform, parallel to the fixed 35 px full-height activity bar; profile picture at the very
       top, Feed → Store next, AI Tutor at the very bottom; contextual tabs never close on route
       switch; no `Interactive Lessons` tab.
+- [ ] Production env contract: desktop builds either bake `VITE_API_BASE_URL` (remote mode) or bundle the embedded API
+      server sidecar (no-URL mode), and the server resolves `.env` from the project root
+      regardless of launch cwd; verify production `GET /api/system/status` reports
+      `databaseMode: "supabase"`, never silent `local-preview`.
 - [ ] Clean `Plus Jakarta Sans` + `Inter` + `JetBrains Mono` typography (no curved `Fraunces` serif
       or drop caps); compact `max-w-md aspect-[16/9]` clickable cover thumbnail with full-size
       lightbox on detail view.
@@ -895,6 +926,7 @@ must not regress:
 ```
 server.ts                        Express bootstrap, port 3000, graceful reuse
 server/config/env.ts             Supabase/PayPal/AI/Storage env resolution
+server/config/loadEnv.ts         cwd-independent .env/.env.production loading (first import)
 server/services/rbac.ts          permissions + requirePermission
 server/services/session.ts       HMAC session tokens (stable fallback key) + revocation
 server/services/entitlements.ts  paywall source of truth + teaser + preview metadata sanitizer
@@ -915,11 +947,13 @@ src/utils/roles.ts               role helpers
 src/App.tsx                      routes, deep links, shortcuts, guards, unlock refetch; owns
                                  activeCategory + storeFilter state shared by nav surfaces
 src/components/titlebar/{Titlebar.tsx,titlebar.css}
-src/components/layout/{ActivityBar.tsx,activitybar.css,BottomBar.tsx}
+src/components/layout/{ActivityBar.tsx,activitybar.css,BottomBar.tsx,dock.css}
 src/components/desktop/CommandPalette.tsx
 src/components/views/{FeedView,StoreView,AiTutorView,ProfileView,SettingsView,AuthView}.tsx
 src/components/posts/{PostCard,PostDetailView,PostCreatorModal,InteractiveProductPlayer,AudioReaderBar}.tsx
 src/components/ui/MarkdownContent.tsx   in-app citation links
+src-tauri/src/embedded_server.rs  probes port 3000, spawns/stops the bundled API sidecar
+scripts/prepare-sidecar.mjs       bundles server + Node runtime + build-time .env into resources
 tests/companion.test.ts
 ```
 

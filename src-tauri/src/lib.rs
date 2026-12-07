@@ -1,3 +1,4 @@
+mod embedded_server;
 mod updater;
 
 use serde::Serialize;
@@ -206,6 +207,13 @@ pub fn run() {
             // Start VS Code-style silent background update checker & downloader
             updater::start_background_updater(app.handle().clone());
 
+            // Embedded production API server: packaged builds without a baked
+            // VITE_API_BASE_URL bundle their own server sidecar (port 3000).
+            // No-op when a dev/remote server already answers, or when no
+            // sidecar was prepared (`npm run build:sidecar`).
+            app.manage(embedded_server::EmbeddedServer(std::sync::Mutex::new(None)));
+            embedded_server::start_embedded_server(app.handle().clone());
+
             Ok(())
         })
         .on_menu_event(|app, event| {
@@ -248,6 +256,11 @@ pub fn run() {
             updater::check_for_updates,
             updater::install_downloaded_update
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Companion desktop application");
+        .build(tauri::generate_context!())
+        .expect("error while running Companion desktop application")
+        .run(|app_handle, event| {
+            if let tauri::RunEvent::ExitRequested { .. } = event {
+                embedded_server::stop_embedded_server(app_handle);
+            }
+        });
 }

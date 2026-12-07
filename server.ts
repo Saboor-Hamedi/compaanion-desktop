@@ -1,4 +1,4 @@
-import 'dotenv/config';
+import './server/config/loadEnv.ts';
 import express from 'express';
 import net from 'node:net';
 import path from 'node:path';
@@ -243,7 +243,10 @@ async function startServer() {
     );
 
     try {
-      if (process.env.NODE_ENV !== 'production') {
+      if (process.env.COMPANION_API_ONLY === 'true') {
+        // Embedded desktop sidecar: Tauri serves the frontend itself, so this
+        // process is API-only and no Vite/static middleware is attached.
+      } else if (process.env.NODE_ENV !== 'production') {
         const { createServer: createViteServer } = await import('vite');
         const vite = await createViteServer({
           server: { middlewareMode: true },
