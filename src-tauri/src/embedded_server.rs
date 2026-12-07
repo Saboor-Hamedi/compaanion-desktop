@@ -4,15 +4,23 @@
 //! `VITE_API_BASE_URL`. When no such URL exists (no hosted deployment), the
 //! installer instead bundles a Node runtime + the Express server bundle under
 //! `resources/server/` (see `scripts/prepare-sidecar.mjs`). On launch this
-//! module probes port 3000 briefly — if a dev/remote server already answers,
-//! it does nothing — otherwise it spawns the bundled server as a child
-//! process and stops it again when the app exits. The frontend already
-//! targets `http://localhost:3000` inside Tauri webviews, so no URL
-//! configuration is needed in either mode.
+//! module checks port 3000 once: if a Companion server already answers
+//! (dev workflow, a previously spawned instance), it does nothing; otherwise
+//! it spawns the bundled server immediately — first-launch boot time must
+//! stay well inside the frontend's request-retry window — and stops it again
+//! when the app exits. The frontend already targets `http://localhost:3000`
+//! inside Tauri webviews, so no URL configuration is needed in either mode.
+//!
+//! Lifecycle lines and the server's own stdout/stderr are appended to
+//! `embedded-server.log` in the app log directory for field diagnosis
+//! (release builds are GUI apps: plain stderr would be invisible).
 
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tauri::{AppHandle, Manager};
 
 /// Child-process handle for the embedded API server, when one was spawned.
@@ -40,37 +48,78 @@ fn server_healthy() -> bool {
     }
 }
 
-/// Probe briefly for an already-running Companion server (dev workflow or a
-/// previously spawned embedded instance), then spawn the bundled sidecar if
-/// one is present. Runs on a background thread; never blocks app startup.
+fn log_path(app: &AppHandle) -> Option<PathBuf> {
+    let dir = app.path().app_log_dir().ok()?;
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir.join("embedded-server.log"))
+}
+
+fn log_line(app: &AppHandle, message: &str) {
+    eprintln!("[companion] {message}");
+    if let Some(path) = log_path(app) {
+        if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(file, "{message}");
+        }
+    }
+}
+
+/// Locate the bundled Node runtime + server entry across the resource layouts
+/// bundlers have used (`server/`, `resources/server/`, or flattened).
+fn locate_bundled_server(app: &AppHandle) -> Option<(PathBuf, PathBuf, PathBuf)> {
+    let resource_dir = app.path().resource_dir().ok()?;
+    let node_name = if cfg!(windows) { "node.exe" } else { "node" };
+    for dir in [
+        resource_dir.join("server"),
+        resource_dir.join("resources").join("server"),
+        resource_dir,
+    ] {
+        let node = dir.join(node_name);
+        let entry = dir.join("server.mjs");
+        if node.exists() && entry.exists() {
+            return Some((node, entry, dir));
+        }
+    }
+    None
+}
+
+/// Spawn the bundled API server unless one is already answering on port 3000.
+/// Runs on a background thread; never blocks app startup.
 pub fn start_embedded_server(app: AppHandle) {
     std::thread::spawn(move || {
-        let deadline = Instant::now() + Duration::from_secs(3);
-        loop {
-            if server_healthy() {
-                eprintln!("[companion] API server already reachable on port 3000; embedded server not started.");
-                return;
-            }
-            if Instant::now() >= deadline {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(400));
-        }
-
-        let Ok(resource_dir) = app.path().resource_dir() else {
-            return;
-        };
-        let server_dir = resource_dir.join("server");
-        let node_name = if cfg!(windows) { "node.exe" } else { "node" };
-        let node = server_dir.join(node_name);
-        let entry = server_dir.join("server.mjs");
-        if !node.exists() || !entry.exists() {
-            eprintln!(
-                "[companion] No embedded server bundled at {}; relying on an external API server.",
-                server_dir.display()
+        if server_healthy() {
+            log_line(
+                &app,
+                "API server already reachable on port 3000; embedded server not started.",
             );
             return;
         }
+
+        let Some((node, entry, server_dir)) = locate_bundled_server(&app) else {
+            log_line(
+                &app,
+                "No embedded server bundled; relying on an external API server (dev mode).",
+            );
+            return;
+        };
+
+        // The dev server may have come up while we located the bundle.
+        if server_healthy() {
+            log_line(
+                &app,
+                "API server came up during startup check; embedded server not started.",
+            );
+            return;
+        }
+
+        let (stdout, stderr) = match log_path(&app)
+            .and_then(|path| OpenOptions::new().create(true).append(true).open(path).ok())
+        {
+            Some(file) => match file.try_clone() {
+                Ok(other) => (Stdio::from(file), Stdio::from(other)),
+                Err(_) => (Stdio::null(), Stdio::null()),
+            },
+            None => (Stdio::null(), Stdio::null()),
+        };
 
         let child = Command::new(&node)
             .arg(&entry)
@@ -79,13 +128,20 @@ pub fn start_embedded_server(app: AppHandle) {
             .env("NODE_ENV", "production")
             .env("COMPANION_API_ONLY", "true")
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stdout(stdout)
+            .stderr(stderr)
             .spawn();
 
         match child {
             Ok(child) => {
-                eprintln!("[companion] Embedded API server started (pid {}).", child.id());
+                log_line(
+                    &app,
+                    &format!(
+                        "Embedded API server started (pid {}) from {}",
+                        child.id(),
+                        server_dir.display()
+                    ),
+                );
                 if let Some(state) = app.try_state::<EmbeddedServer>() {
                     if let Ok(mut slot) = state.0.lock() {
                         *slot = Some(child);
@@ -93,7 +149,14 @@ pub fn start_embedded_server(app: AppHandle) {
                 }
             }
             Err(err) => {
-                eprintln!("[companion] Failed to start embedded API server: {err}");
+                log_line(
+                    &app,
+                    &format!(
+                        "Failed to start embedded API server ({} {}): {err}",
+                        node.display(),
+                        entry.display()
+                    ),
+                );
             }
         }
     });
@@ -106,6 +169,7 @@ pub fn stop_embedded_server(app: &AppHandle) {
             if let Some(mut child) = slot.take() {
                 let _ = child.kill();
                 let _ = child.wait();
+                log_line(app, "Embedded API server stopped.");
             }
         }
     }

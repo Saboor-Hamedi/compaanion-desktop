@@ -79,7 +79,9 @@ export function setStoredSessionUser(user: UserProfile | null) {
   }
 }
 
-const GET_RETRY_DELAYS_MS = [700, 1600, 3000];
+// Cold-start tolerance: the embedded desktop sidecar (and waking web servers)
+// can take several seconds to accept requests on first launch.
+const GET_RETRY_DELAYS_MS = [700, 1600, 3000, 4500, 7000];
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));

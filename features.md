@@ -74,13 +74,15 @@ web). A production build with neither prints a loud console warning.
 the bundle and the app talks to the deployed server. (b) *Embedded-server mode* (default; **no URL
 needed**) — `scripts/prepare-sidecar.mjs` bundles the Node runtime + an esbuild server bundle + a
 build-time `server.env` into the installer's `resources/server/`; at launch `src-tauri/src/embedded_server.rs`
-probes port 3000 for ~3 s and, finding nothing, spawns the bundled server (API-only via
+probes port 3000 once and, finding nothing, spawns the bundled server immediately (API-only via
 `COMPANION_API_ONLY=true`) and stops it on app exit. The frontend targets `localhost:3000` inside
 Tauri either way, and a dev/remote server that already answers is always reused, never duplicated.
 CI writes the sidecar `server.env` from the `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` /
 `SESSION_SECRET` secrets; local builds copy the dev `.env`. **Security note:** embedded mode ships
 the service-role key inside the installer — anyone who extracts it has full DB access — so treat
 embedded installers as trusted-only and prefer remote mode for public distribution.
+Release builds enable WebView devtools (F12 / Ctrl+Shift+I) and the embedded server logs
+to `embedded-server.log` in the app log directory for field diagnostics.
 
 ### Required environment variables (server)
 
