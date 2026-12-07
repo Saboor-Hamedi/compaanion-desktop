@@ -47,6 +47,7 @@ export function getPayPalConfig() {
   const clientSecret = (process.env.PAYPAL_CLIENT_SECRET || '').trim();
   const mode = process.env.PAYPAL_MODE === 'live' ? 'live' : 'sandbox';
   const meHandle = (process.env.PAYPAL_ME_HANDLE || 'saboor10').trim();
+  const webhookId = (process.env.PAYPAL_WEBHOOK_ID || '').trim();
   const baseUrl =
     mode === 'live' ? 'https://api-m.paypal.com' : 'https://api-m.sandbox.paypal.com';
 
@@ -55,6 +56,7 @@ export function getPayPalConfig() {
     clientSecret,
     mode: mode as 'live' | 'sandbox',
     meHandle,
+    webhookId,
     baseUrl,
     configured: Boolean(clientId && clientSecret),
   };

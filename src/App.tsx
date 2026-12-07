@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { CommandPalette } from './components/desktop/CommandPalette.tsx';
 import { UpdatePromptModal } from './components/desktop/UpdatePromptModal.tsx';
 import { ActivityBar } from './components/layout/ActivityBar.tsx';
@@ -7,6 +7,8 @@ import { Titlebar } from './components/titlebar/Titlebar.tsx';
 import { PayPalCheckoutModal } from './components/payments/PayPalCheckoutModal.tsx';
 import { PostCreatorModal } from './components/posts/PostCreatorModal.tsx';
 import { PostDetailView } from './components/posts/PostDetailView.tsx';
+import { DesktopDownloadBanner } from './components/ui/DesktopDownloadBanner.tsx';
+import { ErrorBoundary } from './components/ui/ErrorBoundary.tsx';
 import { ToastContainer } from './components/ui/ToastContainer.tsx';
 import { AiTutorView } from './components/views/AiTutorView.tsx';
 import { AuthView } from './components/views/AuthView.tsx';
@@ -220,26 +222,31 @@ function CompanionShell() {
     }
   }, [route, user]);
 
+  const scrollViewportRef = useRef<HTMLDivElement | null>(null);
+  const scrollToTop = useCallback(() => {
+    scrollViewportRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
   const navigate = useCallback(
     (nextRoute: NavRoute) => {
       if (nextRoute === 'settings' && !user) {
         setSelectedPost(null);
         setRoute('auth');
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+        scrollToTop();
         return;
       }
       // AI Tutor is admin-only — silently redirect everyone else.
       if (nextRoute === 'ai' && !isAdmin(user)) {
         setSelectedPost(null);
         setRoute('feed');
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+        scrollToTop();
         return;
       }
       setSelectedPost(null);
       setRoute(nextRoute);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      scrollToTop();
     },
-    [user]
+    [scrollToTop, user]
   );
 
   const cycleTheme = useCallback(() => {
@@ -260,7 +267,7 @@ function CompanionShell() {
   const sectionLabel = selectedPost
     ? 'Reading'
     : route === 'store'
-    ? 'The Store'
+    ? 'Store'
     : route === 'ai'
     ? 'AI Reading Tutor'
     : route === 'profile'
@@ -269,7 +276,7 @@ function CompanionShell() {
     ? 'Settings'
     : route === 'auth'
     ? 'Sign In'
-    : 'Editorial Feed';
+    : 'Feed';
 
   const openComposerIfAllowed = useCallback(() => {
     if (canManagePosts(user)) {
@@ -285,6 +292,27 @@ function CompanionShell() {
       );
     }
   }, [navigate, notify, user]);
+
+  // Suppress the native Tauri/WebView2 right-click context menu on app chrome
+  // and surfaces while keeping standard copy/paste right-click working inside
+  // editable text inputs and active text selections.
+  useEffect(() => {
+    const onContextMenu = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isEditable =
+        Boolean(target) &&
+        (target?.tagName === 'INPUT' ||
+          target?.tagName === 'TEXTAREA' ||
+          target?.isContentEditable ||
+          Boolean(target?.closest('input, textarea, [contenteditable="true"]')));
+      const hasSelection = Boolean(window.getSelection()?.toString().trim());
+      if (!isEditable && !hasSelection) {
+        e.preventDefault();
+      }
+    };
+    window.addEventListener('contextmenu', onContextMenu);
+    return () => window.removeEventListener('contextmenu', onContextMenu);
+  }, []);
 
   // Cross-platform keyboard shortcuts (macOS Cmd, Windows/Linux Ctrl)
   useEffect(() => {
@@ -382,7 +410,7 @@ function CompanionShell() {
     // Detail view is shared by the feed and the store; keep the user in the
     // section they opened the product from.
     setRoute((prev) => (prev === 'store' ? 'store' : 'feed'));
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    scrollToTop();
     try {
       const fresh = await api.getPost(post.id);
       setSelectedPost(fresh);
@@ -396,7 +424,7 @@ function CompanionShell() {
       const post = await api.getPost(postId);
       setSelectedPost(post);
       setRoute('feed');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      scrollToTop();
     } catch {
       notify('Article unavailable', 'Could not open the requested post.', 'error');
     }
@@ -478,7 +506,7 @@ function CompanionShell() {
   };
 
   return (
-    <div className="flex min-h-screen flex-col">
+    <div className="flex h-dvh flex-col overflow-hidden">
       <Titlebar
         platform={desktopEnv.platform}
         section={sectionLabel}
@@ -490,12 +518,12 @@ function CompanionShell() {
         onOpenUpdatePrompt={() => setUpdatePromptVisible(true)}
       />
 
-      {/* 35px spacer for the fixed titlebar overlay: content starts below
-          the bar and scrolls underneath it. */}
+      {/* 32px spacer for the fixed titlebar overlay so the scrollable viewport
+          and its scrollbar begin cleanly underneath the titlebar. */}
       <div aria-hidden="true" className="h-[var(--titlebar-h)] shrink-0" />
 
-      {/* md: sidebar clears the fixed 35px activity strip (parallel chrome) */}
-      <div className="flex min-h-0 flex-1 md:ml-[var(--activitybar-w)]">
+      {/* md: sidebar clears the fixed 40px activity strip (parallel chrome) */}
+      <div className="flex min-h-0 flex-1 overflow-hidden md:ml-[var(--activitybar-w)]">
         <ActivityBar
           activeRoute={route}
           onNavigate={navigate}
@@ -507,8 +535,15 @@ function CompanionShell() {
           platform={desktopEnv.platform}
         />
 
-        <div className="flex min-w-0 flex-1 flex-col">
-          <main className="flex-1">
+        <div
+          ref={scrollViewportRef}
+          className={
+            route === 'ai'
+              ? 'flex min-w-0 flex-1 flex-col overflow-hidden'
+              : 'app-scroll-viewport flex min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto'
+          }
+        >
+          <main key={selectedPost ? `post-${selectedPost.id}` : route} className="bento-view-enter flex-1">
         {(route === 'feed' || route === 'store') && selectedPost ? (
           <PostDetailView
             post={selectedPost}
@@ -565,7 +600,7 @@ function CompanionShell() {
             }}
           />
         ) : route === 'ai' && isAdmin(user) ? (
-          <AiTutorView onOpenPostById={openPostById} />
+          <AiTutorView onOpenPostById={openPostById} onBack={() => navigate('feed')} />
         ) : route === 'profile' ? (
           <ProfileView
             posts={posts}
@@ -573,6 +608,7 @@ function CompanionShell() {
             onOpenPost={openPost}
             onNavigateSettings={() => navigate('settings')}
             onNavigateAuth={() => navigate('auth')}
+            onNavigateStore={() => navigate('store')}
           />
         ) : route === 'settings' && user ? (
           <SettingsView
@@ -601,7 +637,9 @@ function CompanionShell() {
           color: 'var(--text-secondary)',
         }}
       >
-        <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 px-4 text-xs sm:flex-row sm:px-6 lg:px-8">
+        <div className="mx-auto max-w-6xl space-y-6 px-4 sm:px-6 lg:px-8">
+          <DesktopDownloadBanner />
+          <div className="flex flex-col items-center justify-between gap-4 text-xs sm:flex-row">
           <span className="font-serif text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
             Companion
           </span>
@@ -631,6 +669,7 @@ function CompanionShell() {
             )}
           </div>
           <span>© {new Date().getFullYear()} Companion · Windows, macOS &amp; Linux</span>
+          </div>
         </div>
       </footer>
 
@@ -641,14 +680,16 @@ function CompanionShell() {
         </div>
       </div>
 
-      <BottomBar
-        activeRoute={route}
-        onNavigate={navigate}
-        onOpenComposer={() => {
-          setEditingPost(null);
-          setComposerOpen(true);
-        }}
-      />
+      {route !== 'ai' && (
+        <BottomBar
+          activeRoute={route}
+          onNavigate={navigate}
+          onOpenComposer={() => {
+            setEditingPost(null);
+            setComposerOpen(true);
+          }}
+        />
+      )}
 
       <CommandPalette
         open={commandPaletteOpen}
@@ -699,12 +740,14 @@ function CompanionShell() {
 
 export default function App() {
   return (
-    <ThemeProvider>
-      <NotificationProvider>
-        <AuthProvider>
-          <CompanionShell />
-        </AuthProvider>
-      </NotificationProvider>
-    </ThemeProvider>
+    <ErrorBoundary>
+      <ThemeProvider>
+        <NotificationProvider>
+          <AuthProvider>
+            <CompanionShell />
+          </AuthProvider>
+        </NotificationProvider>
+      </ThemeProvider>
+    </ErrorBoundary>
   );
 }

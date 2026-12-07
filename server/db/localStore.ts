@@ -82,6 +82,18 @@ export interface StoredSearchHistory {
   created_at: string;
 }
 
+export interface StoredCoupon {
+  id: string;
+  code: string;
+  discount_percent: number;
+  max_uses: number | null;
+  uses_count: number;
+  expires_at: string | null;
+  is_active: boolean;
+  created_by: string | null;
+  created_at: string;
+}
+
 export interface StoredProductAsset {
   id: string;
   post_id: string;
@@ -331,6 +343,7 @@ How do you balance audio narration, AI explanations, and spaced review when tack
   paymentTransactions: StoredPaymentTransaction[] = [];
   searchHistory: StoredSearchHistory[] = [];
   productAssets: StoredProductAsset[] = [];
+  coupons: StoredCoupon[] = [];
 
   nextId(): string {
     return crypto.randomUUID();

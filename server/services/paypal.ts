@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import QRCode from 'qrcode';
 import { getPayPalConfig, useSupabaseEdgeFunctions } from '../config/env.ts';
 import { invokeSupabaseEdgeFunction } from '../db/supabase.ts';
 
@@ -298,4 +299,78 @@ export async function capturePayPalCheckoutOrder(params: {
       currency: pending.currency,
     },
   };
+}
+
+/**
+ * Generates an ISO-standard QR code Data URL (PNG) locally with zero external
+ * tracking APIs so buyers can scan with their phone camera or PayPal app.
+ */
+export async function generatePayPalQrDataUrl(targetUrl: string): Promise<string | null> {
+  const clean = String(targetUrl || '').trim();
+  if (!clean.startsWith('https://') && !clean.startsWith('http://')) return null;
+  try {
+    return await QRCode.toDataURL(clean, {
+      errorCorrectionLevel: 'M',
+      margin: 2,
+      width: 240,
+      color: {
+        dark: '#003087',
+        light: '#FFFFFF',
+      },
+    });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Verifies a PayPal webhook signature using PayPal's official
+ * `/v1/notifications/verify-webhook-signature` endpoint.
+ */
+export async function verifyPayPalWebhookSignature(
+  headers: Record<string, string | string[] | undefined>,
+  webhookEvent: unknown
+): Promise<boolean> {
+  const cfg = getPayPalConfig();
+  if (!cfg.configured || !cfg.webhookId) {
+    // Reject unverified webhooks in live mode; allow sandbox/preview testing only when unconfigured
+    return cfg.mode !== 'live' && !cfg.configured;
+  }
+
+  const getHeader = (name: string): string => {
+    const val = headers[name.toLowerCase()];
+    return Array.isArray(val) ? val[0] || '' : String(val || '');
+  };
+
+  const transmissionId = getHeader('paypal-transmission-id');
+  const transmissionTime = getHeader('paypal-transmission-time');
+  const certUrl = getHeader('paypal-cert-url');
+  const authAlgo = getHeader('paypal-auth-algo');
+  const transmissionSig = getHeader('paypal-transmission-sig');
+
+  if (!transmissionId || !transmissionTime || !certUrl || !authAlgo || !transmissionSig) {
+    return false;
+  }
+
+  const accessToken = await getPayPalAccessToken();
+  const res = await fetch(`${cfg.baseUrl}/v1/notifications/verify-webhook-signature`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      auth_algo: authAlgo,
+      cert_url: certUrl,
+      transmission_id: transmissionId,
+      transmission_sig: transmissionSig,
+      transmission_time: transmissionTime,
+      webhook_id: cfg.webhookId,
+      webhook_event: webhookEvent,
+    }),
+  });
+
+  if (!res.ok) return false;
+  const data = (await res.json()) as { verification_status?: string };
+  return data.verification_status === 'SUCCESS';
 }

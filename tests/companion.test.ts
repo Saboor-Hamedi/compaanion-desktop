@@ -45,6 +45,14 @@ import {
   normalizeSpeechRate,
   resolveNeuralVoice,
 } from '../server/services/tts.ts';
+import {
+  calculateDiscountedPrice,
+  createCoupon,
+  deleteCoupon,
+  normalizeCouponCode,
+  validateCoupon,
+} from '../server/services/coupons.ts';
+import { generatePayPalQrDataUrl } from '../server/services/paypal.ts';
 
 describe('Editorial Formatting Utilities', () => {
   it('formats prices cleanly', () => {
@@ -281,6 +289,36 @@ describe('Neural Text-to-Speech Helpers', () => {
       buildTtsCacheKey('en-US-AvaMultilingualNeural', '+0%', 'Hello'),
       buildTtsCacheKey('en-US-AvaMultilingualNeural', '+0%', 'Hello')
     );
+  });
+});
+
+describe('Promo Coupons & PayPal QR Helpers', () => {
+  it('normalizes coupon codes and computes discounted prices safely', () => {
+    assert.equal(normalizeCouponCode(' launch50! '), 'LAUNCH50');
+    assert.equal(calculateDiscountedPrice(10, 50), 5);
+    assert.equal(calculateDiscountedPrice(10, 100), 0);
+    assert.equal(calculateDiscountedPrice(0.6, 50), 0.5); // PayPal minimum
+  });
+
+  it('creates, validates, and deletes promo coupons in local-preview mode', async () => {
+    const created = await createCoupon({
+      code: 'TEST50',
+      discountPercent: 50,
+      maxUses: 5,
+      createdBy: '00000000-0000-4000-8000-000000000001',
+    });
+    assert.equal(created.code, 'TEST50');
+    const valid = await validateCoupon('test50', 10);
+    assert.equal(valid.valid, true);
+    assert.equal(valid.finalPrice, 5);
+    const removed = await deleteCoupon(created.id);
+    assert.equal(removed, true);
+  });
+
+  it('generates an offline PNG QR Data URL for PayPal checkout links', async () => {
+    const qr = await generatePayPalQrDataUrl('https://www.sandbox.paypal.com/checkoutnow?token=ABC123');
+    assert.ok(qr?.startsWith('data:image/png;base64,'));
+    assert.equal(await generatePayPalQrDataUrl('javascript:alert(1)'), null);
   });
 });
 

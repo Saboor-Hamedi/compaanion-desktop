@@ -77,6 +77,7 @@ APP_URL=https://your-public-app              # used for PayPal return URLs + AI 
 PAYPAL_CLIENT_ID=...
 PAYPAL_CLIENT_SECRET=...
 PAYPAL_MODE=sandbox | live
+PAYPAL_WEBHOOK_ID=...                        # enables cryptographic PayPal webhook verification
 COMPANION_DEEPSEEK_AI_FUNCTION=companion-deepseek-ai
 USE_SUPABASE_EDGE_FUNCTIONS=true
 ```
@@ -149,7 +150,9 @@ friendly "try again in N minutes" error.
 
 ### Session token
 
-- JSON Web Token format, **HS256**, signed with `SESSION_SECRET`.
+- JSON Web Token format, **HS256**, signed with `SESSION_SECRET` (if `SESSION_SECRET` is omitted,
+  derives a deterministic key from `SUPABASE_SERVICE_ROLE_KEY` via HMAC-SHA256 so tokens still
+  survive server restarts; explicit `SESSION_SECRET` ≥ 16 chars in `.env` always takes priority).
 - Payload: `{sub, role, jti, iat, exp}`; TTL **7 days**.
 - Server-side revocation registries: `revokedTokenIds` (by `jti`) and `userInvalidatedBefore`
   (by user id), so logout / password change / account deletion invalidate immediately.
@@ -159,13 +162,13 @@ friendly "try again in N minutes" error.
 
 - The session token is persisted in `localStorage` (`companion_session_token`, with cached display
   profile `companion_session_user`) in `src/services/api.ts` so users stay signed in across page
-  refreshes and app restarts. (On phone, use Capacitor Preferences/Secure Storage with the same
-  semantics.)
-- On startup, `AuthProvider` validates any persisted token against `GET /api/auth/profile` to
-  refresh the 7-day JWT and re-sync the server-authoritative role.
-- On `401`, logout, password change, or account deletion, clear the persisted token immediately.
-- **Server requirement:** keep a fixed `SESSION_SECRET` (≥ 16 chars) in `.env` so persisted tokens
-  remain valid across server restarts.
+  refreshes, app closes, and server restarts. (On phone, use Capacitor Preferences/Secure Storage
+  with the same semantics.)
+- On startup, `AuthProvider` restores the cached display user immediately (zero UI flicker) and
+  validates the token against `GET /api/auth/profile` to refresh the 7-day JWT and re-sync the
+  server-authoritative role.
+- Only explicit `401` / `403` responses (or logout, password change, account deletion) clear the
+  persisted session — transient network or server-startup errors must **never** log the user out.
 
 ### Logout / login UX
 
@@ -246,22 +249,44 @@ canViewFullContent({price, hasPurchased, isAuthor, role}):
   - otherwise return a plain-text excerpt of the content, max **320 characters**.
 - `sanitizeMetadataForPreview(metadata)`:
   - strips buyer-only fields (`gameUrl`, etc.) from `metadata` on locked products while keeping
-    safe public badges (`genre`, `demoUrl`, `template`, `hasInteractive`).
+    safe public badges (`genre`, `demoUrl`, `hasInteractive`).
 - The repository applies both on **every** list and detail response. The client must never compute
   access; it only displays `isPreview`.
 
-### Protected product assets (`public.product_assets` + Private Storage)
+### Protected product assets (`public.product_assets` + Private Storage + Single-Use Frame)
 
-- Paid interactive HTML5 bundles (Iqra animations, Short English widgets, mini-games, website
-  templates) and downloadable files (`.zip`, `.mp3`, `.wav`, `.pdf`) live in `public.product_assets`
-  with binary files stored in the **private** Supabase Storage bucket `product-assets` (and
-  SHA-256 hashed on upload). Migration: `supabase/migrations/20261206_product_assets.sql` (also in
-  `supabase/schema.sql`).
+- Paid interactive HTML5 bundles (games, Iqra animations, Short English widgets) and downloadable
+  files (`.zip`, `.mp3`, `.wav`, `.pdf`) live in `public.product_assets` (SHA-256 hashed on upload).
+  Migration: `supabase/migrations/20261206_product_assets.sql` (also in `supabase/schema.sql`).
+- **Storage strategy:**
+  - When Supabase is configured, **both** uploaded `.html` bundles (≤ 2 MB) and binary downloads
+    (`.zip`/audio/PDF ≤ 4 MB) are uploaded to the **private** Supabase Storage bucket
+    `product-assets` so Postgres stays tiny (falls back to `inline_html` only if Storage is
+    unavailable or in local-preview mode).
 - `GET /api/post/:id/assets` returns descriptors only (`id`, `assetKind`, `label`, `mimeType`,
   `sizeBytes`, `sha256`, `isPrimary`, `locked`) — never storage paths, signed URLs, or HTML.
 - `GET /api/post/:id/asset/:assetId/access` re-checks `canViewFullContent` on the server:
   - locked non-owners → `403`.
-  - entitled viewers → short-lived signed URL (`createSignedUrl`, default 300 s, `Cache-Control: private, no-store`) or `inline_html`.
+  - `interactive_html` → issues a **single-use, 60-second HMAC-signed `renderUrl`**
+    (`/api/asset-frame/:token`, `Cache-Control: private, no-store`).
+  - binary downloads (`download_zip`, `audio`, `image`) → returns a short-lived signed Storage URL
+    (`createSignedUrl`, default 300 s).
+- `GET /api/asset-frame/:token` serves interactive HTML5 bundles directly over HTTP:
+  - **Burns the token on first read** (`consumedFrameTokenIds`); any replay or expired token gets
+    `403`, so copied iframe URLs cannot be reopened in another browser tab or shared.
+  - Sets `Cache-Control: private, no-store` and frame CSP:
+    `default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' https: blob:; style-src 'unsafe-inline' https: blob:; img-src data: blob: https:; media-src data: blob: https:; font-src data: https:; connect-src https: data: blob:; worker-src blob:;`
+    so Tailwind CDN, Google Fonts, and AI Studio HTML5/Canvas/DOM games render identically while
+    staying isolated from Companion.
+  - Injects the sandbox shim (`prepareSandboxedHtmlDocument`):
+    1. In-memory `localStorage`/`sessionStorage` polyfill (prevents `SecurityError` crashes inside
+       opaque-origin sandboxed iframes).
+    2. `AudioContext` wrapper that auto-resumes suspended Web Audio on the first `pointerdown` or
+       `keydown` so game sound effects always play.
+    3. `speechSynthesis` bridge forwarding `speak()` / `cancel()` to `window.parent.postMessage`
+       (`{ type: 'companion:tts', action, text, lang, rate }`) so English/Iqra lessons speak with
+       Companion's Neural Edge TTS instead of robotic OS voices.
+    4. Visible runtime error fallback + incomplete-bundle notice instead of silent white frames.
 - `POST /api/post/:id/assets` (`posts:update`) and `DELETE /api/post/:id/asset/:assetId`
   (`posts:delete`) let admins and managers attach/remove bundles and files.
 - Degrades gracefully if the migration is not yet applied (`assetsModelReady: false` in
@@ -314,10 +339,12 @@ canViewFullContent({price, hasPurchased, isAuthor, role}):
   title `Product model migration not applied`, body tells them to run
   `supabase/migrations/20261206_products.sql` in the Supabase SQL editor and restart.
 - Products render as `PostCard` grid (3 columns desktop, 2 tablet, 1 phone).
+- Managers and admins pass `includePrivate: true` so private `Draft` products appear in the Store
+  for review before publishing.
 
 ### API used
 
-`GET /api/posts?type=<article|lesson|game>&sort=<newest|price-low|price-high>&search=<q>&limit=<n>&cursor=<iso>`
+`GET /api/posts?type=<article|lesson|game>&sort=<newest|price-low|price-high>&search=<q>&limit=<n>&cursor=<iso>&includePrivate=<true|false>`
 
 ---
 
@@ -335,6 +362,16 @@ canViewFullContent({price, hasPurchased, isAuthor, role}):
 - Title, author, `Published <relative time>`.
 - Actions: Like (count), Save/Bookmark, Share (native share sheet or copy link).
 
+### Cover thumbnail & full-size lightbox
+
+- Below the header, the cover thumbnail renders compactly (`max-w-md aspect-[16/9]`) so it never
+  crops 16:9 game screenshots or pushes the content down. (`PostCard` keeps its standard card
+  aspect.)
+- Clicking a cover image (marked with a `View full` badge) opens a full-resolution, uncropped
+  lightbox modal (close via `Esc`, `X`, or backdrop click).
+- On locked games/interactive products, the cover displays an `Interactive Preview · Unlock to Play`
+  badge while withholding all game code.
+
 ### Locked state (server set `isPreview: true`)
 
 - Show only the teaser `post.content` with a bottom fade and a lock icon.
@@ -346,21 +383,27 @@ canViewFullContent({price, hasPurchased, isAuthor, role}):
   - **article**: heading `Continue reading this premium edition`; body "Unlock the complete
     monograph, audio narration, and companion video with a one-time PayPal payment of **$X.XX USD**."
 - CTA: `Unlock with PayPal · $X.XX`.
-- Audio reader, YouTube embed, and game Play button are **not** shown while locked.
+- Audio reader, YouTube embed, and `InteractiveProductPlayer` are **not** shown while locked.
 - Managers and the author never see the paywall (server returns full body).
 
 ### Unlocked state
 
-- Full Markdown body, drop cap, audio reader, optional YouTube embed.
-- `InteractiveProductPlayer` mounts **only when unlocked**:
-  - renders attached `interactive_html` / `external_bundle` assets (games, Iqra animations, Short
-    English widgets) inside a strictly sandboxed `<iframe>`
-    (`sandbox="allow-scripts allow-forms allow-pointer-lock"`, no `allow-same-origin`,
-    `referrerPolicy="no-referrer"`) served via single-use 60 s `/api/asset-frame/:token` URLs
-    (burns on first read; no Open/Save HTML buttons so buyers play strictly inside Companion);
-  - lets buyers play `metadata.gameUrl` inline or externally;
-  - lists attached protected downloads (`download_zip`, `audio`, `image`) and fetches a fresh
-    short-lived signed URL on demand when clicked.
+- Full Markdown body, neural `AudioReaderBar` (with voice picker & speed control), optional YouTube
+  embed.
+- `InteractiveProductPlayer` mounts **only when unlocked** (keyed by `${post.id}-${post.updatedAt || ''}`
+  so edits refresh immediately):
+  - renders attached `interactive_html` / `external_bundle` assets inside a strictly sandboxed
+    `<iframe>` (`h-[560px] sm:h-[640px]`, `allow="autoplay; fullscreen"`,
+    `sandbox="allow-scripts allow-forms allow-pointer-lock"`, no `allow-same-origin`,
+    `referrerPolicy="no-referrer"`) served via single-use 60 s `/api/asset-frame/:token` URLs;
+  - exposes **Restart** and **Expand/Fullscreen** controls only — **no Open-in-browser or Save HTML
+    buttons** so buyers play strictly inside Companion;
+  - bridges `companion:tts` `postMessage` events from the iframe to `/api/tts/speak` for natural
+    neural voice playback inside lessons;
+  - lets buyers play external HTTPS `metadata.gameUrl` builds inline or externally;
+  - lists attached downloadable files (`download_zip`, `audio`, `image`) in an **Included files &
+    downloads** card that fetches a fresh short-lived signed URL on click and shows a
+    `Download started` toast.
 - After a successful purchase, **re-fetch the post** so the full body and protected assets load
   immediately (`handleUnlocked`).
 
@@ -389,11 +432,13 @@ Fields:
 | Product type | `Articles` / `Lessons` / `Games` selector |
 | Playable build URL | shown for games and lessons; https only; stored as `metadata.gameUrl` (stripped for locked buyers) |
 | Badge / Genre | optional badge for games/lessons (`metadata.genre`) |
-| Protected Interactive HTML5 & Downloads | upload compiled `.html` game/lesson (≤ 2 MB, stored in Private Storage with auto/manual `<canvas>` thumbnail capture) or attach `.zip`/audio/PDF (≤ 4 MB); buyers only |
+| Protected Interactive HTML5 & Downloads | upload compiled `.html` game/lesson (≤ 2 MB, stored in Private Storage) or attach `.zip`/audio/PDF (≤ 4 MB, accepts `application/zip` and `application/x-zip-compressed`); file inputs reset `e.target.value = ''` after each selection |
+| Live Game Preview & Thumbnail Capture | loading `.html` opens a live sandboxed preview that auto-captures a full-frame `960×540` (16:9) WebP/PNG thumbnail (works for both `<canvas>` and HTML/CSS/SVG DOM games via SVG `foreignObject` aspect-fit) when Cover Image is blank, plus a manual **Capture Thumbnail** button |
+| Edit-mode Asset Sync | opening Edit fetches all existing `.html`/`.zip`/audio assets, loads the existing `.html` into the editor & Live Preview, and replaces the old `.html` asset cleanly on save if modified (no duplicates) |
 | Teaser for locked buyers | optional; if blank the server derives a ~320-char excerpt |
 | Category | `Study Notes`, `Discussion`, `Question`, `Resources`, `Tips` |
 | Visibility | `public` / `private` |
-| Cover image | URL or upload (≤ 2.5 MB) |
+| Cover image | URL or upload (≤ 2.5 MB), with live preview thumbnail rendered below the field |
 | Fallback cover style | Obsidian Ink, Deep Cobalt, Warm Terracotta, Archive Plum, Botanical Pine |
 | YouTube URL | optional |
 | Access & pricing | `Free` or `Paid (PayPal)`; paid price minimum **$0.50**, default **$4.99** |
@@ -411,18 +456,34 @@ English, etc.) are published and sold as `lesson` products inside the Store.
 
 ---
 
-## 9. Payments (PayPal)
+## 9. Payments (PayPal + QR Scan-to-Pay + Promo Coupons)
 
 ### Endpoints
 
 | Method | Path | Auth | Behaviour |
 |---|---|---|---|
-| POST | `/api/payments/paypal/create-order` | required | `{postId,...}` → creates/records a pending purchase, returns `{orderId,approvalUrl,mode,amount,currency}` |
-| POST | `/api/payments/paypal/capture-order` | required | `{orderId,postId,...}` → verifies amount and captures, records completed purchase, returns `{success,verified,captureId,status}` |
+| POST | `/api/payments/coupon/validate` | required | `{postId, code}` → validates promo code server-side, returns `{valid, code, discountPercent, originalPrice, finalPrice}` |
+| POST | `/api/payments/paypal/create-order` | required | `{postId, couponCode?, ...}` → applies server-verified discount (100%-off unlocks immediately), creates pending purchase, returns `{orderId, approvalUrl, qrCodeDataUrl, qrTargetUrl, mode, amount, currency}` |
+| POST | `/api/payments/paypal/capture-order` | required | `{orderId, postId, ...}` → verifies discounted amount and captures, increments coupon uses, records completed purchase |
+| GET | `/api/payments/paypal/order-status/:postId` | required | returns `{unlocked}` for 4 s QR checkout polling |
+| POST | `/api/payments/paypal/webhook` | webhook | verifies signature via PayPal `/v1/notifications/verify-webhook-signature` and unlocks completed captures automatically |
+| GET/POST/DELETE | `/api/admin/coupons` | `users:manage` | admin-only promo coupon management (`public.coupons`) |
 
 Rules:
 
 - Free posts cannot create an order (`400`).
+- **QR Scan-to-Pay:** Every checkout order generates a local ISO-standard PNG QR code (`qrcode`)
+  pointing to the live/sandbox PayPal `approvalUrl` (or `paypal.me/<handle>/<amount>USD` in preview
+  mode) and auto-polls every 4 s so phone-scanned payments unlock Desktop/Web automatically.
+- **Rate limiting:** `/api/payments/*` (25 req / 15 min per user), `/api/tts/speak` (60 req / min),
+  and `/api/ai/*` (40 req / 15 min per user) via `server/services/rateLimit.ts`.
+- **Health probe:** `GET /api/health` returns `{ok, uptimeSec, databaseMode, timestamp}`.
+- **Error Boundary:** `ErrorBoundary` wraps the root React tree so unexpected UI crashes render a
+  clean recovery screen with Reload.
+- **Multi-screenshot preview gallery:** `metadata.galleryImages` (up to 4 screenshots) renders below
+  the cover thumbnail and opens in the same lightbox with `←` / `→` keyboard & button navigation.
+- **Store Purchased filter:** Signed-in users get a `Purchased` toggle pill in `StoreView` to filter
+  directly to their unlocked products.
 - Return/cancel URLs are `${APP_URL}/payment/success?postId=…` and `/payment/cancel?postId=…`.
 - Capture verifies the captured amount matches the post price before unlocking.
 - Purchases are unique per `(user_id, post_id)` and `payment_status` gates entitlement.
@@ -477,23 +538,19 @@ questions. Response returns `{answer, followUps, recommendations}`.
 - `MarkdownContent` detects `/post/<id>` links and calls `onPostClick(postId)` instead of
   navigating away, so citations open **in-app**. External links still open safely (https only).
 
-### UI (`AiTutorView`) — Gemini-style shell, DeepSeek brain
+### UI (`AiTutorView`) — Companion Studio Chat, DeepSeek brain
 
-The **layout** imitates Gemini; the provider does **not** change (DeepSeek only, §10 above).
-Do not wire any other model into this screen.
-
-- The view is a viewport-height chat panel (`100dvh − titlebar`, minus the island-dock clearance
-  on phones) pinned under the titlebar. **Only the message list scrolls** — an inner scroller
-  with `scrollbar-gutter: stable`. The page itself never scrolls or jumps while chatting, and
-  **the site footer is not rendered on this route at all** (App.tsx suppresses footer + dock
-  spacer when `route === 'ai'`), so nothing exists below the composer to scroll into view.
-- The composer is **pinned to the bottom** of the panel (Gemini-style pill: rounded bar, circular
-  accent send button with an up-arrow) and stays there no matter what: sending, receiving,
-  focusing the field, or resizing the window can only scroll/grow the message area, never move
-  the composer or the surrounding chrome. No `scrollIntoView` on the window is ever used.
-- The textarea auto-grows upward from the pinned bar (cap 160 px, then internal scroll);
-  Enter sends, Shift+Enter inserts a newline. Mode chips (`Ask/Summarize/Explain/Quiz`) sit
-  directly above the composer.
+- The view is a full viewport-height chat panel (`100dvh − titlebar`) pinned under the titlebar on
+  **every** screen size. **Only the message list scrolls** — an inner scroller with
+  `scrollbar-gutter: stable`. The page itself never scrolls or jumps while chatting, and **both the
+  site footer and the mobile bottom dock (`BottomBar`) are suppressed on `route === 'ai'`** so the
+  dock never sits underneath or pushes the composer on phones. On mobile (`< 768px`), a compact
+  `← Back` button sits in the AI header to return to Feed.
+- The composer is our bespoke **Companion Studio card** pinned cleanly to the bottom (integrated
+  top mode strip for `Ask / Summarize / Explain / Quiz` + `Enter to send` hint, auto-growing
+  textarea capped at 160 px, and circular accent send button). Sending, receiving, focusing, or
+  resizing never moves the composer or surrounding chrome. No `scrollIntoView` on the window is
+  ever used.
 - Auto-scroll sticks to the bottom **only while the user is already at the bottom** (instant
   `scrollTop`, no smooth window animation). Scrolling up to read history is never interrupted;
   a floating **Latest** button appears instead.
@@ -523,8 +580,8 @@ route state, so navigating from any of them behaves identically.
   the fixed full-height activity strip and the titlebar run side-by-side as one L-shaped chrome
   frame. Below `md` the titlebar spans the full width (no activity bar; the island dock is used).
 - Left: 18 px brand mark (`C` on the accent colour, 5 px radius) + `Companion` wordmark, a hairline
-  divider, then the current section in uppercase micro-type (`Reading`, `The Store`, `Interactive
-  Lessons`, `AI Reading Tutor`, `Profile & Library`, `Settings`, `Sign In`, `Editorial Feed`).
+  divider, then the current section in uppercase micro-type (`Reading`, `The Store`,
+  `AI Reading Tutor`, `Profile & Library`, `Settings`, `Sign In`, `Editorial Feed`).
 - Right: Search button (`Search` + `Mod+K` kbd hint on wide screens), theme cycle button
   (Moon/Sun), and an update button only when an update is staged. **There is no Sign-in button and
   no account/avatar pill in the titlebar** — sign-in and profile live in the activity bar
@@ -563,10 +620,9 @@ route state, so navigating from any of them behaves identically.
   - Feed categories with icons: `All`, `Study Notes`, `Discussion`, `Question`, `Resources`, `Tips`.
   - Store types with icons: `All products`, `Articles`, `Lesson packs`, `Games`.
   - The bar remembers the last of `feed`/`store` visited (`contextRoute`) and keeps that group
-    open on **every** other route (Lessons, Profile, Settings, AI Tutor, Auth) — opening
-    Interactive Lessons (or anything else) must never collapse the tabs; that was a bug. Selecting
-    a category/type while on another route also navigates to that surface, so the tabs stay
-    functional from anywhere.
+    open on **every** other route (Profile, Settings, AI Tutor, Auth) — switching routes must never
+    collapse the tabs. Selecting a category/type while on another route also navigates to that
+    surface, so the tabs stay functional from anywhere.
 - Bottom group: `Publish a product` (managers/admins), `Settings & Administration` (signed in)
   or `Sign in` (guest), then `AI Reading Tutor` (admin only, at the very bottom) — the activity bar
   is the canonical home of Sign-in (the titlebar has none).
@@ -580,27 +636,21 @@ route state, so navigating from any of them behaves identically.
 
 ### Bottom dock (`BottomBar` + `dock.css`) — phones only
 
-- Fixed, horizontally centred floating island at the **bottom** with safe-area inset
-  (`bottom: calc(10px + env(safe-area-inset-bottom))`); hidden at `md` and up. Corners use the
-  shared 5 px chrome radius (`--chrome-radius` in `index.css`, also used by the titlebar and
-  activity bar).
-- Fluid width: the island is `min(430px, 100vw - 20px)` and destinations share it equally
-  (`flex: 1 1 0`), so 4, 5 or 6 items fit any viewport from 320 px up without clipping. Below
-  400 px viewport width — or with 6 items (`data-dense`, admin) — only the active destination
-  keeps its text label (it widens via `flex-grow`); the rest are icon-only with `aria-label`s.
-  Items are 48 px touch targets with 20 px icons and 10 px labels; the active item gets a
-  recessed surface, accent icon, and a 3 px accent bar on its top edge.
+- Fixed, horizontally centred sleek floating pill (`border-radius: 999px`, `42 px` tall,
+  `width: fit-content`, `max-width: calc(100vw - 24px)`) at the **bottom** with safe-area inset
+  (`bottom: calc(10px + env(safe-area-inset-bottom))`); hidden at `md` and up, and **suppressed on
+  `route === 'ai'`** so it never overlaps the chat composer.
+- Clean `34 px` pill targets with `16 px` icons: inactive destinations stay icon-only, while the
+  active destination expands gently with a soft tinted pill and inline `11 px` label.
 - Items in order: `Profile`, `Feed`, `Store`, `AI Tutor` (admin only, at the end). Settings is
-  intentionally **not** in the dock to keep it small; it is reached from the titlebar account pill →
-  Profile → Settings, or via the command palette (`Mod+,`).
-- A trailing accent primary action with a short text label (dropped on narrow/dense islands,
-  `aria-label` always present):
+  reached from Profile → Settings or via the command palette (`Mod+,`).
+- Trailing `32 px` circular accent primary button (`15 px` icon, `aria-label` always present):
   - managers/admins → `Write` (opens composer)
   - signed-in reader → `Library` (Profile)
-  - guest → `Sign in` (Auth; highlighted while on the Auth route)
+  - guest → `Sign in` (Auth)
 - Entrance animation, `prefers-reduced-motion` equivalent, and a `forced-colors` (Windows
   high-contrast) treatment are handled in `dock.css`.
-- A ~96 px bottom spacer (`md:hidden`) so the dock never covers the footer.
+- A bottom spacer (`md:hidden`) so the dock never covers the footer.
 
 ### Password fields (`PasswordInput`)
 
@@ -618,10 +668,10 @@ route state, so navigating from any of them behaves identically.
   breakpoints) so it cannot push the layout around.
 - The hero features the lead edition (featured post, else the first post): its cover image wins,
   with the bundled editorial photo (`src/assets/images/editorial_hero_architecture_*.jpg`) as the
-  on-error fallback. A bottom gradient carries `Featured edition` + category chips, the serif
-  title, a 2-line deck, and an author · time · reading-time · price meta row with a **Read now**
-  affordance. Clicking the hero opens the edition; the lead post is excluded from the grid below
-  so nothing is duplicated.
+  on-error fallback. A bottom gradient carries `Featured edition` + category chips, the
+  `Plus Jakarta Sans` title, a 2-line deck, and an author · time · reading-time · price meta row
+  with a **Read now** affordance. Clicking the hero opens the edition; the lead post is excluded
+  from the grid below so nothing is duplicated.
 - Everything under the hero keeps the standard rhythm: `Latest from the archive` heading + count,
   then the 3/2/1-column `PostCard` grid, then Load more. The loading state reserves the same hero
   height as a skeleton so the page does not jump when posts arrive.
@@ -645,13 +695,14 @@ Suppress shortcuts while focus is in an input/textarea/select/contenteditable.
 
 ### Command palette (`CommandPalette`)
 
-Searchable list mirroring nav, including `The Store` (`Mod+2`), `AI Reading Tutor` (`Mod+4`, admin
-only), theme cycling, and `New Editorial Article`. Arrow keys + Enter to select.
+Searchable list mirroring nav, including `Editorial Feed` (`Mod+1`), `The Store` (`Mod+2`),
+`AI Reading Tutor` (`Mod+3`, admin only), `Profile & Library` (`Mod+4`), theme cycling, and
+`New Editorial Article`. Arrow keys + Enter to select.
 
 ### Footer
 
-Links: Feed, Store, Lessons, AI Tutor (admin only), Command Palette, Settings & Legal
-(signed in only). Copyright line mentions Windows, macOS & Linux.
+Links: Feed, Store, AI Tutor (admin only), Command Palette, Settings & Legal (signed in only).
+Copyright line mentions Windows, macOS & Linux.
 
 ---
 
@@ -684,7 +735,8 @@ Otherwise `content` is the teaser and `isPreview` is `true`.
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
 | GET | `/api/post/:id/assets` | optional | list asset descriptors (no URLs/HTML) |
-| GET | `/api/post/:id/asset/:assetId/access` | optional | entitlement-gated signed URL or inline HTML (`403` when locked) |
+| GET | `/api/post/:id/asset/:assetId/access` | optional | entitlement-gated single-use `renderUrl` (HTML5) or short-lived signed Storage URL (`403` when locked) |
+| GET | `/api/asset-frame/:token` | token | serves sandboxed interactive HTML5 over HTTP, burns token on first read (60 s TTL), injects audio/storage/TTS shim |
 | POST | `/api/post/:id/assets` | `posts:update` | attach interactive HTML5 bundle or upload file to Private Storage |
 | DELETE | `/api/post/:id/asset/:assetId` | `posts:delete` | remove asset row and Private Storage object |
 
@@ -693,10 +745,19 @@ Otherwise `content` is the teaser and `isPreview` is `true`.
 | Method | Path | Auth | Purpose |
 |---|---|---|---|
 | GET | `/api/tts/voices` | public | curated natural neural voices (English, Arabic, Indonesian, Persian) |
-| POST / GET | `/api/tts/speak` | public | synthesizes `audio/mpeg` MP3 via Edge Neural TTS with LRU caching |
+| POST / GET | `/api/tts/speak` | public | synthesizes `audio/mpeg` MP3 (`24 kHz 48 kbps mono`, max 1200 chars) via Edge Neural TTS with 160-entry LRU cache |
 
-- `AudioReaderBar` / `usePostAudio` stream natural neural MP3s with next-chunk prefetching, voice selection (persisted in `localStorage`), live speed control, and automatic browser-speech fallback when offline.
-- Sandboxed interactive lessons (`InteractiveProductPlayer` + `/api/asset-frame/:token`) intercept `speechSynthesis.speak(...)` via `postMessage` and route it through `/api/tts/speak` so English flashcards and Iqra lessons use neural voices automatically.
+- Curated voices (`server/services/tts.ts`): `en-US-AvaMultilingualNeural` (default),
+  `en-US-AndrewMultilingualNeural`, `en-US-EmmaMultilingualNeural`, `en-GB-SoniaNeural`,
+  `ar-SA-HamedNeural`, `ar-SA-ZariyahNeural`, `id-ID-GadisNeural`, `fa-IR-DilaraNeural`, with
+  automatic language detection (`en-US`, `ar-SA`, `fa-IR`, `id-ID`).
+- `AudioReaderBar` / `usePostAudio` stream natural neural MP3s in 420-char chunks with **background
+  next-chunk prefetching** (zero gap between sentences), voice selector persisted in `localStorage`
+  (`companion_tts_voice`), live `playbackRate` speed control (`0.85x`–`1.5x`), and automatic browser
+  speech fallback when offline.
+- Sandboxed interactive lessons (`InteractiveProductPlayer` + `/api/asset-frame/:token`) intercept
+  `speechSynthesis.speak(...)` via `postMessage` and route it through `/api/tts/speak` so English
+  flashcards and Iqra lessons use neural voices automatically.
 
 ### Search history
 
@@ -780,33 +841,50 @@ Otherwise `content` is the teaser and `isPreview` is `true`.
 ### Parity checklist (agent must satisfy all)
 
 - [ ] Same role → same visible surfaces on web, phone, desktop.
-- [ ] Same locked/unlocked behaviour and exact paywall copy.
-- [ ] Paid full body never returned before entitlement (verified via direct API call).
+- [ ] Same locked/unlocked behaviour, exact paywall copy, and `Interactive Preview · Unlock to Play`
+      badge on locked games.
+- [ ] Paid full body and buyer-only `metadata.gameUrl` never returned before entitlement (verified
+      via direct API call).
+- [ ] Paid interactive bundles served only via single-use 60 s `/api/asset-frame/:token` with
+      `allow="autoplay; fullscreen"`, `AudioContext` auto-resume, and no Open/Save HTML buttons.
 - [ ] AI returns `403` for manager/reader on every AI route (verified via direct API call).
+- [ ] Persistent login remembers users across refresh/restart (`localStorage` + `GET /api/auth/profile`),
+      only clearing on explicit `401`/`403` or logout.
 - [ ] Global 35 px titlebar (brand, section, search, theme — **no** Sign-in/account) on every
-      platform, parallel to the fixed 35 px full-height activity bar; activity bar on desktop and
-      dock on phone expose the same destinations and filters, and the activity bar's contextual
-      tabs stay open on every route (opening Lessons never closes them).
-- [ ] Store tabs/sort/search/pagination match.
-- [ ] Publish form matches fields and validation (min $0.50).
-- [ ] Purchase unlock immediately loads the full body.
+      platform, parallel to the fixed 35 px full-height activity bar; profile picture at the very
+      top, Feed → Store next, AI Tutor at the very bottom; contextual tabs never close on route
+      switch; no `Interactive Lessons` tab.
+- [ ] Clean `Plus Jakarta Sans` + `Inter` + `JetBrains Mono` typography (no curved `Fraunces` serif
+      or drop caps); compact `max-w-md aspect-[16/9]` clickable cover thumbnail with full-size
+      lightbox on detail view.
+- [ ] Neural TTS (`msedge-tts` `/api/tts/speak`) powers both `AudioReaderBar` (with voice picker and
+      chunk prefetching) and sandboxed interactive lessons (`postMessage` bridge).
+- [ ] Store tabs/sort/search/pagination match, and managers/admins see `Draft` products in Store.
+- [ ] Publish/Edit modal loads existing `.html`/`.zip` assets, supports full-frame canvas/DOM
+      thumbnail capture, and validates paid price min `$0.50`.
+- [ ] Purchase unlock immediately loads the full body and protected assets.
 - [ ] Login/logout produce no toast; settings/AI close on logout.
 - [ ] Port 3000 everywhere.
-- [ ] Missing migration → articles-only, no crash, publisher warning.
+- [ ] Missing migrations (`productModelReady` / `assetsModelReady`) degrade cleanly without crashing.
 
 ---
 
 ## 15. Tests that must keep passing
 
-`npm test` (`tests/companion.test.ts`) covers, and web/mobile work must not regress:
+`npm test` (`tests/companion.test.ts` — 22 unit tests across 8 suites) covers, and web/mobile work
+must not regress:
 
 1. Editorial formatting (price, counts, reading time, excerpt).
 2. RBAC matrix: manager has CRUD but **no** AI/users/analytics; admin has everything.
 3. YouTube + safe-URL validation (blocks `javascript:` and SVG data URIs).
 4. Session token sign/verify/tamper/revoke.
 5. Entitlements: free readable; paid withheld until purchased/authored/managed; teaser bounds;
-   unknown type → `article`.
-6. Packaging integrity (version sync, required icons).
+   preview metadata sanitization (`gameUrl` stripped); unknown type → `article`.
+6. Protected product assets: kind normalization, SHA-256 hashing, single-use frame token burn &
+   tamper rejection, CRUD in local-preview mode.
+7. Neural TTS helpers: language detection (`en-US`, `ar-SA`, `fa-IR`, `id-ID`), voice resolution,
+   speech-rate normalization, deterministic cache keys.
+8. Packaging integrity (version sync, required icons).
 
 `cargo test` covers the desktop updater (desktop only).
 
@@ -816,21 +894,22 @@ Otherwise `content` is the teaser and `isPreview` is `true`.
 
 ```
 server.ts                        Express bootstrap, port 3000, graceful reuse
-server/config/env.ts             Supabase/PayPal/AI env resolution
+server/config/env.ts             Supabase/PayPal/AI/Storage env resolution
 server/services/rbac.ts          permissions + requirePermission
-server/services/session.ts       HMAC session tokens + revocation
+server/services/session.ts       HMAC session tokens (stable fallback key) + revocation
 server/services/entitlements.ts  paywall source of truth + teaser + preview metadata sanitizer
-server/services/assets.ts        private Supabase Storage + signed URLs + SHA-256 + HTML5 bundles
-server/services/tts.ts           Edge Neural TTS (msedge-tts) + LRU MP3 cache
+server/services/assets.ts        Private Storage + signed URLs + single-use frame tokens + shim
+server/services/tts.ts           Edge Neural TTS (msedge-tts) + 160-entry LRU MP3 cache
 server/services/ai.ts            DeepSeek RAG pipeline
 server/services/paypal.ts        live/sandbox/preview checkout
 server/routes/{posts,assets,tts,ai,auth,payments,admin,search}.ts
 server/db/repository.ts          product-aware queries, gating, sort/filter
-supabase/schema.sql              canonical schema (idempotent)
+supabase/schema.sql              canonical schema (idempotent, includes product_assets + bucket)
 supabase/migrations/20261206_products.sql
 supabase/migrations/20261206_product_assets.sql
-src/types/index.ts               ProductType, ProductMetadata, Post, SystemStatus
-src/services/api.ts              typed API client + in-memory token
+src/types/index.ts               ProductType, ProductMetadata, ProductAsset*, Post, SystemStatus
+src/services/api.ts              typed API client + persisted session token + 401 status errors
+src/hooks/usePostAudio.ts        Neural MP3 chunk streamer + next-chunk prefetch + voice picker
 src/utils/products.ts            type meta, isProductLocked, price label
 src/utils/roles.ts               role helpers
 src/App.tsx                      routes, deep links, shortcuts, guards, unlock refetch; owns
@@ -838,10 +917,8 @@ src/App.tsx                      routes, deep links, shortcuts, guards, unlock r
 src/components/titlebar/{Titlebar.tsx,titlebar.css}
 src/components/layout/{ActivityBar.tsx,activitybar.css,BottomBar.tsx}
 src/components/desktop/CommandPalette.tsx
-src/components/views/StoreView.tsx
-src/components/views/AiTutorView.tsx
-src/components/views/LessonsView.tsx
-src/components/posts/{PostCard,PostDetailView,PostCreatorModal,InteractiveProductPlayer}.tsx
+src/components/views/{FeedView,StoreView,AiTutorView,ProfileView,SettingsView,AuthView}.tsx
+src/components/posts/{PostCard,PostDetailView,PostCreatorModal,InteractiveProductPlayer,AudioReaderBar}.tsx
 src/components/ui/MarkdownContent.tsx   in-app citation links
 tests/companion.test.ts
 ```
@@ -851,7 +928,7 @@ tests/companion.test.ts
 ## 17. Future layer (next DRM milestones)
 
 Implemented in the current build:
-- ✅ **Private Supabase Storage (`product-assets` bucket) + short-lived signed URLs** (`GET /api/post/:id/asset/:assetId/access`, default 300 s TTL) and **SHA-256 integrity hashes** on every uploaded asset.
+- ✅ **Private Supabase Storage (`product-assets` bucket) + short-lived signed URLs** (`GET /api/post/:id/asset/:assetId/access`, default 300 s TTL), **single-use 60 s HTML5 frame tokens** (`/api/asset-frame/:token`), and **SHA-256 integrity hashes** on every uploaded asset.
 
 Remaining planned DRM upgrades, in order:
 

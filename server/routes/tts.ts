@@ -1,7 +1,15 @@
 import { Router } from 'express';
+import { createRateLimiter } from '../services/rateLimit.ts';
 import { NEURAL_VOICES, synthesizeNeuralSpeech } from '../services/tts.ts';
 
 export const ttsRouter = Router();
+
+const ttsRateLimit = createRateLimiter({
+  keyPrefix: 'tts',
+  windowMs: 60 * 1000,
+  max: 60,
+  message: 'Voice synthesis rate limit reached. Please wait a few seconds.',
+});
 
 ttsRouter.get('/voices', (_req, res) => {
   res.json({ voices: NEURAL_VOICES });
@@ -39,7 +47,7 @@ async function handleSpeak(
   }
 }
 
-ttsRouter.post('/speak', async (req, res) => {
+ttsRouter.post('/speak', ttsRateLimit, async (req, res) => {
   await handleSpeak(
     {
       text: typeof req.body?.text === 'string' ? req.body.text : '',
@@ -51,7 +59,7 @@ ttsRouter.post('/speak', async (req, res) => {
   );
 });
 
-ttsRouter.get('/speak', async (req, res) => {
+ttsRouter.get('/speak', ttsRateLimit, async (req, res) => {
   await handleSpeak(
     {
       text: typeof req.query.text === 'string' ? req.query.text : '',

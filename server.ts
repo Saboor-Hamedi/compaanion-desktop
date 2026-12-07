@@ -135,6 +135,16 @@ async function startServer() {
     next();
   });
 
+  // Lightweight health probe for Docker / Render / Railway / uptime monitors
+  app.get('/api/health', (_req, res) => {
+    res.json({
+      ok: true,
+      uptimeSec: Math.round(process.uptime()),
+      databaseMode: isSupabaseConfigured() ? 'supabase' : 'local-preview',
+      timestamp: new Date().toISOString(),
+    });
+  });
+
   // Read-only integration capability status (never exposes secrets or admin account presence)
   app.get('/api/system/status', async (_req, res) => {
     try {

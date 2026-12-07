@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { repository } from '../db/repository.ts';
+import { createCoupon, deleteCoupon, listCoupons } from '../services/coupons.ts';
 import { requirePermission } from '../services/rbac.ts';
 import { requireAuth } from '../services/session.ts';
 import type { UserRole } from '../../src/types/index.ts';
@@ -54,5 +55,46 @@ adminRouter.get('/analytics', requireAuth, requirePermission('analytics:read'), 
   } catch (err) {
     console.error('GET /api/admin/analytics error:', err);
     res.status(500).json({ error: 'Failed to load analytics.' });
+  }
+});
+
+adminRouter.get('/coupons', requireAuth, requirePermission('users:manage'), async (_req, res) => {
+  try {
+    const coupons = await listCoupons();
+    res.json({ coupons });
+  } catch (err) {
+    console.error('GET /api/admin/coupons error:', err);
+    res.status(500).json({ error: 'Failed to load promo coupons.' });
+  }
+});
+
+adminRouter.post('/coupons', requireAuth, requirePermission('users:manage'), async (req, res) => {
+  try {
+    const coupon = await createCoupon({
+      code: String(req.body?.code || ''),
+      discountPercent: Number(req.body?.discountPercent),
+      maxUses: req.body?.maxUses ? Number(req.body.maxUses) : null,
+      expiresAt: req.body?.expiresAt ? String(req.body.expiresAt) : null,
+      createdBy: req.authUser!.id,
+    });
+    res.status(201).json({ success: true, coupon });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Unable to create promo coupon.',
+    });
+  }
+});
+
+adminRouter.delete('/coupons/:id', requireAuth, requirePermission('users:manage'), async (req, res) => {
+  try {
+    const removed = await deleteCoupon(req.params.id);
+    if (!removed) {
+      res.status(404).json({ error: 'Coupon not found.' });
+      return;
+    }
+    res.json({ success: true });
+  } catch (err) {
+    console.error('DELETE /api/admin/coupons/:id error:', err);
+    res.status(500).json({ error: 'Unable to delete promo coupon.' });
   }
 });

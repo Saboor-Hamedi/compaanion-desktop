@@ -6,6 +6,7 @@ import {
   Gamepad2,
   GraduationCap,
   Loader2,
+  LockOpen,
   Plus,
   Search,
   X,
@@ -16,6 +17,7 @@ import type { Post, StoreSort } from '../../types/index.ts';
 import { PRODUCT_TYPE_META, PRODUCT_TYPE_ORDER, type StoreFilter } from '../../utils/products.ts';
 import { canManagePosts } from '../../utils/roles.ts';
 import { PostCard } from '../posts/PostCard.tsx';
+import { BentoSelect } from '../ui/BentoSelect.tsx';
 import { useNotifications } from '../../context/NotificationContext.tsx';
 
 interface StoreViewProps {
@@ -59,6 +61,7 @@ export function StoreView({
   const canPublish = canManagePosts(user);
 
   const [sort, setSort] = useState<StoreSort>('newest');
+  const [purchasedOnly, setPurchasedOnly] = useState(false);
   const [query, setQuery] = useState('');
   const [searchDraft, setSearchDraft] = useState('');
   const [posts, setPosts] = useState<Post[]>([]);
@@ -153,24 +156,27 @@ export function StoreView({
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8 lg:py-10">
-      <section className="border-b pb-6" style={{ borderColor: 'var(--border-hairline)' }}>
-        <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-end">
+      <section className="pb-6">
+        <div className="flex flex-col justify-between gap-5 lg:flex-row lg:items-end">
           <div className="max-w-2xl">
             <span
-              className="text-xs font-semibold uppercase tracking-[0.18em]"
-              style={{ color: 'var(--accent-brand)' }}
+              className="bento-pill"
+              style={{
+                backgroundColor: 'var(--tint-lesson-bg)',
+                color: 'var(--tint-lesson-fg)',
+              }}
             >
               The Companion Store
             </span>
             <h1
-              className="mt-2 font-serif text-3xl font-semibold tracking-tight text-balance sm:text-4xl"
+              className="mt-3 font-serif text-3xl font-bold tracking-tight text-balance sm:text-[2.25rem] sm:leading-[1.15]"
               style={{ color: 'var(--text-primary)' }}
             >
               Interactive fiction, games, lessons &amp; indie downloads
             </h1>
             <p className="mt-2 text-sm leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
               One library across web, mobile, and desktop. Buy once, then read, play, or learn
-              offline on the device you are using.
+              on any device.
             </p>
           </div>
 
@@ -178,8 +184,7 @@ export function StoreView({
             <button
               type="button"
               onClick={onOpenComposer}
-              className="inline-flex h-10 shrink-0 cursor-pointer items-center gap-2 rounded-md px-4 text-sm font-semibold text-white transition-opacity hover:opacity-90"
-              style={{ backgroundColor: 'var(--accent-brand)' }}
+              className="bento-btn-primary h-10 shrink-0 cursor-pointer px-5 text-sm"
             >
               <Plus className="h-4 w-4" />
               Publish a product
@@ -239,7 +244,7 @@ export function StoreView({
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
             <form onSubmit={handleSearch} className="relative">
               <Search
-                className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2"
+                className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2"
                 style={{ color: 'var(--text-secondary)' }}
               />
               <input
@@ -247,19 +252,14 @@ export function StoreView({
                 onChange={(e) => setSearchDraft(e.target.value)}
                 placeholder="Search the store"
                 aria-label="Search the store"
-                className="h-9 w-full rounded-md border pr-8 pl-9 text-sm outline-none sm:w-56"
-                style={{
-                  backgroundColor: 'var(--bg-surface)',
-                  borderColor: 'var(--border-hairline)',
-                  color: 'var(--text-primary)',
-                }}
+                className="bento-input h-9 w-full rounded-full pr-8 pl-9 text-sm sm:w-60"
               />
               {searchDraft && (
                 <button
                   type="button"
                   onClick={clearSearch}
                   aria-label="Clear search"
-                  className="absolute top-1/2 right-2 -translate-y-1/2 cursor-pointer"
+                  className="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer"
                   style={{ color: 'var(--text-secondary)' }}
                 >
                   <X className="h-4 w-4" />
@@ -267,26 +267,34 @@ export function StoreView({
               )}
             </form>
 
-            <label className="sr-only" htmlFor="store-sort">
-              Sort products
-            </label>
-            <select
+            <BentoSelect
               id="store-sort"
+              ariaLabel="Sort products"
               value={sort}
-              onChange={(e) => setSort(e.target.value as StoreSort)}
-              className="h-9 cursor-pointer rounded-md border px-3 text-sm outline-none"
-              style={{
-                backgroundColor: 'var(--bg-surface)',
-                borderColor: 'var(--border-hairline)',
-                color: 'var(--text-primary)',
-              }}
-            >
-              {SORT_OPTIONS.map((option) => (
-                <option key={option.id} value={option.id}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
+              onChange={(next) => setSort(next as StoreSort)}
+              options={SORT_OPTIONS.map((option) => ({
+                value: option.id,
+                label: option.label,
+              }))}
+              className="min-w-[172px]"
+            />
+
+            {user && (
+              <button
+                type="button"
+                onClick={() => setPurchasedOnly((v) => !v)}
+                aria-pressed={purchasedOnly}
+                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border px-3.5 text-xs font-semibold whitespace-nowrap transition-all"
+                style={{
+                  backgroundColor: purchasedOnly ? 'var(--tint-game-bg)' : 'var(--bg-muted)',
+                  borderColor: purchasedOnly ? 'var(--tint-game-fg)' : 'var(--border-hairline)',
+                  color: purchasedOnly ? 'var(--tint-game-fg)' : 'var(--text-primary)',
+                }}
+              >
+                <LockOpen className="h-3.5 w-3.5" />
+                <span>Purchased</span>
+              </button>
+            )}
           </div>
         </div>
       </section>
@@ -320,13 +328,15 @@ export function StoreView({
           <Loader2 className="mr-2 h-5 w-5 animate-spin" />
           <span className="text-sm">Loading the catalogue…</span>
         </div>
-      ) : posts.length === 0 ? (
+      ) : (purchasedOnly ? posts.filter((p) => p.hasPurchased) : posts).length === 0 ? (
         <div className="py-20 text-center">
           <p className="font-serif text-2xl font-semibold" style={{ color: 'var(--text-primary)' }}>
             Nothing here yet
           </p>
           <p className="mt-2 text-sm" style={{ color: 'var(--text-secondary)' }}>
-            {query
+            {purchasedOnly
+              ? 'You have not purchased any products matching this filter yet.'
+              : query
               ? `No products match “${query}”. Try another search.`
               : 'New products will appear here as soon as they are published.'}
           </p>
@@ -334,7 +344,7 @@ export function StoreView({
       ) : (
         <>
           <div className="mt-8 grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
-            {posts.map((post) => (
+            {(purchasedOnly ? posts.filter((p) => p.hasPurchased) : posts).map((post) => (
               <PostCard
                 key={post.id}
                 post={post}
@@ -354,11 +364,7 @@ export function StoreView({
                 type="button"
                 onClick={() => void load(false)}
                 disabled={loadingMore}
-                className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-md border px-5 text-sm font-semibold transition-opacity hover:opacity-80 disabled:cursor-wait disabled:opacity-60"
-                style={{
-                  borderColor: 'var(--border-hairline)',
-                  color: 'var(--text-primary)',
-                }}
+                className="bento-btn-soft h-10 cursor-pointer px-6 text-sm disabled:cursor-wait disabled:opacity-60"
               >
                 {loadingMore && <Loader2 className="h-4 w-4 animate-spin" />}
                 Load more

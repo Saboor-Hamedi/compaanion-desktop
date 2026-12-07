@@ -45,6 +45,26 @@ export interface ProductAssetAccess {
   renderUrl?: string;
 }
 
+export interface PromoCoupon {
+  id: string;
+  code: string;
+  discountPercent: number;
+  maxUses: number | null;
+  usesCount: number;
+  expiresAt: string | null;
+  isActive: boolean;
+  createdAt: string;
+}
+
+export interface CouponValidationResult {
+  valid: boolean;
+  code: string;
+  discountPercent: number;
+  originalPrice: number;
+  finalPrice: number;
+  reason?: string;
+}
+
 export interface ProductMetadata {
   /** Lesson packs: id of the interactive curriculum lesson to launch. */
   lessonId?: string;
@@ -56,6 +76,8 @@ export interface ProductMetadata {
   genre?: string;
   /** True when the product has an embedded interactive HTML5 experience. */
   hasInteractive?: boolean;
+  /** Up to 4 preview screenshots shown to both locked and unlocked viewers. */
+  galleryImages?: string[];
   [key: string]: unknown;
 }
 

@@ -19,6 +19,9 @@ interface CommandItem {
   label: string;
   subtitle?: string;
   shortcut?: string;
+  badge?: string;
+  badgeOwned?: boolean;
+  thumbnail?: string;
   icon: React.ComponentType<{ className?: string; style?: React.CSSProperties }>;
   onSelect: () => void;
 }
@@ -145,6 +148,14 @@ export function CommandPalette({
       group: 'Articles',
       label: post.title,
       subtitle: `${post.author}${post.category ? ` · ${post.category}` : ''}`,
+      thumbnail: post.coverImage || undefined,
+      badge:
+        post.price > 0
+          ? post.hasPurchased
+            ? 'Unlocked'
+            : `$${post.price.toFixed(2)}`
+          : 'Free',
+      badgeOwned: Boolean(post.price > 0 && post.hasPurchased),
       icon: BookOpen,
       onSelect: () => onOpenPost(post),
     }));
@@ -273,12 +284,21 @@ export function CommandPalette({
                   }}
                 >
                   <div className="flex min-w-0 items-center gap-3">
-                    <Icon
-                      className="h-4 w-4 shrink-0"
-                      style={{
-                        color: active ? 'var(--accent-brand)' : 'var(--text-secondary)',
-                      }}
-                    />
+                    {item.thumbnail ? (
+                      <img
+                        src={item.thumbnail}
+                        alt=""
+                        className="h-8 w-11 shrink-0 rounded-lg border object-cover"
+                        style={{ borderColor: 'var(--border-hairline)' }}
+                      />
+                    ) : (
+                      <Icon
+                        className="h-4 w-4 shrink-0"
+                        style={{
+                          color: active ? 'var(--accent-brand)' : 'var(--text-secondary)',
+                        }}
+                      />
+                    )}
                     <div className="min-w-0">
                       <p
                         className="truncate text-sm font-medium"
@@ -296,7 +316,21 @@ export function CommandPalette({
                       )}
                     </div>
                   </div>
-                  {item.shortcut && (
+                  {item.badge ? (
+                    <span
+                      className="bento-pill shrink-0 font-mono text-[10px]"
+                      style={{
+                        backgroundColor: item.badgeOwned
+                          ? 'var(--tint-game-bg)'
+                          : 'var(--bg-muted)',
+                        color: item.badgeOwned
+                          ? 'var(--tint-game-fg)'
+                          : 'var(--text-secondary)',
+                      }}
+                    >
+                      {item.badge}
+                    </span>
+                  ) : item.shortcut ? (
                     <kbd
                       className="shrink-0 rounded border px-1.5 py-0.5 font-mono text-[11px] font-medium"
                       style={{
@@ -306,7 +340,7 @@ export function CommandPalette({
                     >
                       {item.shortcut}
                     </kbd>
-                  )}
+                  ) : null}
                 </button>
               );
             })

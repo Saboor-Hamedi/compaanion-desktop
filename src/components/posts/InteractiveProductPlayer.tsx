@@ -17,6 +17,7 @@ import { api } from '../../services/api.ts';
 import { isTauriRuntime, openExternalLink, resolveApiBaseUrl } from '../../services/desktop.ts';
 import type { Post, ProductAssetAccess, ProductAssetSummary } from '../../types/index.ts';
 import { isSafeHttpUrl } from '../../utils/youtube.ts';
+import { BentoSelect } from '../ui/BentoSelect.tsx';
 
 function toAbsoluteApiUrl(pathOrUrl?: string): string | null {
   if (!pathOrUrl) return null;
@@ -314,23 +315,18 @@ export function InteractiveProductPlayer({
 
             <div className="flex items-center gap-1.5">
               {interactiveAssets.length > 1 && (
-                <select
-                  aria-label="Select interactive module"
+                <BentoSelect
+                  ariaLabel="Select interactive module"
+                  size="sm"
                   value={activeAssetId || ''}
-                  onChange={(e) => setActiveAssetId(e.target.value)}
-                  className="rounded-md border px-2 py-1 text-xs outline-none"
-                  style={{
-                    backgroundColor: 'var(--bg-canvas)',
-                    borderColor: 'var(--border-hairline)',
-                    color: 'var(--text-primary)',
-                  }}
-                >
-                  {interactiveAssets.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.label}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(next) => setActiveAssetId(next)}
+                  options={interactiveAssets.map((a) => ({
+                    value: a.id,
+                    label: a.label,
+                  }))}
+                  align="right"
+                  className="max-w-[190px]"
+                />
               )}
 
               <button

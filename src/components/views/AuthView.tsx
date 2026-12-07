@@ -41,26 +41,25 @@ export function AuthView({ onSuccess }: AuthViewProps) {
 
   return (
     <div className="mx-auto max-w-md px-4 py-12 sm:py-16">
-      <div
-        className="rounded-xl border p-6 sm:p-8"
-        style={{
-          backgroundColor: 'var(--bg-surface)',
-          borderColor: 'var(--border-hairline)',
-        }}
-      >
-        <h1 className="font-serif text-3xl font-semibold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+      <div className="bento-tile p-7 sm:p-9">
+        <span
+          className="bento-pill"
+          style={{ backgroundColor: 'var(--tint-rose-bg)', color: 'var(--tint-rose-fg)' }}
+        >
+          Companion Atelier
+        </span>
+        <h1 className="mt-3 font-serif text-3xl font-bold tracking-tight" style={{ color: 'var(--text-primary)' }}>
           {tab === 'login' ? 'Sign in to Companion' : 'Create your account'}
         </h1>
         <p className="mt-2 text-sm" style={{ color: 'var(--text-secondary)' }}>
           {tab === 'login'
             ? 'Access your reading library, PayPal unlocks, and account workspace.'
-            : 'Create a Reader account to bookmark essays, save searches, and unlock monographs.'}
+            : 'Create a Reader account to bookmark essays, save searches, and unlock editions.'}
         </p>
 
         {/* Clean 2-tab Sign In / Register switcher — zero admin tab */}
         <div
-          className="mt-6 flex items-center gap-1 rounded-lg p-1"
-          style={{ backgroundColor: 'var(--bg-muted)' }}
+          className="bento-well mt-6 flex items-center gap-1 rounded-full p-1"
         >
           <button
             type="button"
@@ -68,10 +67,11 @@ export function AuthView({ onSuccess }: AuthViewProps) {
               setTab('login');
               setError('');
             }}
-            className="flex-1 cursor-pointer rounded-md py-2 text-xs font-semibold transition-colors"
+            className="flex-1 cursor-pointer rounded-full py-2 text-xs font-semibold transition-all"
             style={{
               backgroundColor: tab === 'login' ? 'var(--bg-surface)' : 'transparent',
               color: tab === 'login' ? 'var(--text-primary)' : 'var(--text-secondary)',
+              boxShadow: tab === 'login' ? '0 2px 8px -4px rgba(0,0,0,0.18)' : 'none',
             }}
           >
             Sign In
@@ -82,10 +82,11 @@ export function AuthView({ onSuccess }: AuthViewProps) {
               setTab('register');
               setError('');
             }}
-            className="flex-1 cursor-pointer rounded-md py-2 text-xs font-semibold transition-colors"
+            className="flex-1 cursor-pointer rounded-full py-2 text-xs font-semibold transition-all"
             style={{
               backgroundColor: tab === 'register' ? 'var(--bg-surface)' : 'transparent',
               color: tab === 'register' ? 'var(--text-primary)' : 'var(--text-secondary)',
+              boxShadow: tab === 'register' ? '0 2px 8px -4px rgba(0,0,0,0.18)' : 'none',
             }}
           >
             Create Account

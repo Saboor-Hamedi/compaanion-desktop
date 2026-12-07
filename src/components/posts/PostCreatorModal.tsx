@@ -28,6 +28,7 @@ import type {
 import { POST_CATEGORIES, POST_TONES, THUMBNAIL_STYLES } from '../../utils/posts.ts';
 import { PRODUCT_TYPE_META, PRODUCT_TYPE_ORDER } from '../../utils/products.ts';
 import { isAdmin } from '../../utils/roles.ts';
+import { BentoSelect } from '../ui/BentoSelect.tsx';
 import { extractYouTubeId } from '../../utils/youtube.ts';
 import { MarkdownContent } from '../ui/MarkdownContent.tsx';
 import { YouTubeEmbed } from './YouTubeEmbed.tsx';
@@ -75,6 +76,8 @@ export function PostCreatorModal({
   const [tone, setTone] = useState<PostTone>('Professional');
   const [thumbnailStyle, setThumbnailStyle] = useState<string>('solid-dark');
   const [coverImage, setCoverImage] = useState('');
+  const [showCoverUrlInput, setShowCoverUrlInput] = useState(false);
+  const [galleryImages, setGalleryImages] = useState<string[]>([]);
   const [youtubeUrl, setYoutubeUrl] = useState('');
   const [status, setStatus] = useState<PostStatus>('public');
   const [isFeatured, setIsFeatured] = useState(false);
@@ -150,6 +153,11 @@ export function PostCreatorModal({
       setTone((initialPost.tone as PostTone) || 'Professional');
       setThumbnailStyle(initialPost.thumbnailStyle || 'solid-dark');
       setCoverImage(initialPost.coverImage || '');
+      setGalleryImages(
+        Array.isArray(initialPost.metadata?.galleryImages)
+          ? initialPost.metadata.galleryImages.filter((x): x is string => typeof x === 'string').slice(0, 4)
+          : []
+      );
       setYoutubeUrl(initialPost.youtubeUrl || '');
       setStatus(initialPost.status || 'public');
       setIsFeatured(Boolean(initialPost.isFeatured));
@@ -208,6 +216,7 @@ export function PostCreatorModal({
       setTone('Professional');
       setThumbnailStyle('solid-dark');
       setCoverImage('');
+      setGalleryImages([]);
       setYoutubeUrl('');
       setStatus('public');
       setIsFeatured(false);
@@ -245,6 +254,24 @@ export function PostCreatorModal({
       }
     };
     reader.readAsDataURL(file);
+  };
+
+  const handleGalleryFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []).slice(0, Math.max(0, 4 - galleryImages.length));
+    e.target.value = '';
+    for (const file of files) {
+      if (file.size > 2 * 1024 * 1024) {
+        setError('Each gallery screenshot must be under 2 MB.');
+        continue;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === 'string') {
+          setGalleryImages((prev) => (prev.length < 4 ? [...prev, reader.result as string] : prev));
+        }
+      };
+      reader.readAsDataURL(file);
+    }
   };
 
   const handleInteractiveFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -341,6 +368,7 @@ export function PostCreatorModal({
       const metadata: ProductMetadata = {};
       if (gameUrl.trim()) metadata.gameUrl = gameUrl.trim();
       if (genre.trim()) metadata.genre = genre.trim();
+      if (galleryImages.length > 0) metadata.galleryImages = galleryImages.slice(0, 4);
       if (interactiveHtml.trim() || existingAssets.some((a) => a.assetKind === 'interactive_html')) {
         metadata.hasInteractive = true;
       }
@@ -849,22 +877,17 @@ export function PostCreatorModal({
                   <label className="block text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
                     Category
                   </label>
-                  <select
+                  <BentoSelect
+                    ariaLabel="Category"
+                    shape="rounded"
                     value={category}
-                    onChange={(e) => setCategory(e.target.value)}
-                    className="mt-1.5 w-full rounded-md border px-3 py-2.5 text-sm outline-none"
-                    style={{
-                      backgroundColor: 'var(--bg-canvas)',
-                      borderColor: 'var(--border-hairline)',
-                      color: 'var(--text-primary)',
-                    }}
-                  >
-                    {POST_CATEGORIES.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(next) => setCategory(next)}
+                    options={POST_CATEGORIES.map((c) => ({
+                      value: c,
+                      label: c,
+                    }))}
+                    className="mt-1.5 h-10 w-full"
+                  />
                 </div>
 
                 <div>
@@ -894,31 +917,74 @@ export function PostCreatorModal({
               {/* Cover Media & Gradient Fallback */}
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
-                  <label className="block text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                    Cover Image URL or Upload
-                  </label>
-                  <div className="mt-1.5 flex gap-2">
-                    <input
-                      type="text"
-                      value={coverImage}
-                      onChange={(e) => setCoverImage(e.target.value)}
-                      placeholder="https://... or upload image"
-                      className="min-w-0 flex-1 rounded-md border px-3 py-2 text-xs outline-none"
-                      style={{
-                        backgroundColor: 'var(--bg-canvas)',
-                        borderColor: 'var(--border-hairline)',
-                        color: 'var(--text-primary)',
-                      }}
-                    />
-                    <label
-                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-3 py-2 text-xs font-semibold"
-                      style={{
-                        borderColor: 'var(--border-hairline)',
-                        color: 'var(--text-primary)',
-                      }}
+                  <div className="flex items-center justify-between">
+                    <label className="block text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                      Cover Image
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setShowCoverUrlInput((v) => !v)}
+                      className="cursor-pointer text-[11px] font-semibold hover:underline"
+                      style={{ color: 'var(--accent-brand)' }}
                     >
-                      <Upload className="h-3.5 w-3.5" />
-                      <span>Upload</span>
+                      {showCoverUrlInput ? 'Hide URL field' : 'Paste image URL'}
+                    </button>
+                  </div>
+
+                  {coverImage.trim() ? (
+                    <div
+                      className="bento-well mt-1.5 overflow-hidden p-2"
+                    >
+                      <div className="relative overflow-hidden rounded-xl">
+                        <img
+                          src={coverImage}
+                          alt="Cover preview"
+                          className="h-28 w-full object-cover"
+                        />
+                        <span
+                          className="bento-pill absolute top-2 left-2 backdrop-blur-md"
+                          style={{
+                            backgroundColor: 'color-mix(in srgb, var(--bg-surface) 88%, transparent)',
+                            color: 'var(--text-primary)',
+                          }}
+                        >
+                          {coverImage.startsWith('data:') ? 'Uploaded · Ready' : 'Custom Cover'}
+                        </span>
+                      </div>
+                      <div className="mt-2 flex items-center justify-between gap-2">
+                        <label
+                          className="bento-btn-soft h-7 cursor-pointer px-3 text-[11px]"
+                        >
+                          <Upload className="h-3 w-3" />
+                          <span>Replace</span>
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp"
+                            onChange={handleImageFileChange}
+                            className="hidden"
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => setCoverImage('')}
+                          className="bento-btn-soft h-7 cursor-pointer px-3 text-[11px]"
+                          style={{ color: 'var(--status-error)' }}
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <label
+                      className="bento-well mt-1.5 flex h-24 cursor-pointer flex-col items-center justify-center gap-1.5 border-dashed px-3 text-center transition-opacity hover:opacity-85"
+                    >
+                      <Upload className="h-4 w-4" style={{ color: 'var(--accent-brand)' }} />
+                      <span className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
+                        Upload Cover Image
+                      </span>
+                      <span className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                        PNG, JPG, or WebP · 16:9 recommended
+                      </span>
                       <input
                         type="file"
                         accept="image/png,image/jpeg,image/webp"
@@ -926,19 +992,64 @@ export function PostCreatorModal({
                         className="hidden"
                       />
                     </label>
-                  </div>
-                  {coverImage.trim() && (
-                    <div
-                      className="mt-2 overflow-hidden rounded-md border"
-                      style={{ borderColor: 'var(--border-hairline)' }}
-                    >
-                      <img
-                        src={coverImage}
-                        alt="Cover preview"
-                        className="h-24 w-full object-cover"
-                      />
-                    </div>
                   )}
+
+                  {showCoverUrlInput && (
+                    <input
+                      type="url"
+                      value={coverImage.startsWith('data:') ? '' : coverImage}
+                      onChange={(e) => setCoverImage(e.target.value)}
+                      placeholder="https://example.com/cover.jpg"
+                      className="bento-input mt-2 w-full px-3 py-2 text-xs"
+                    />
+                  )}
+
+                  {/* Multi-screenshot preview gallery (up to 4) */}
+                  <div className="mt-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
+                        Preview screenshots ({galleryImages.length}/4)
+                      </span>
+                      {galleryImages.length < 4 && (
+                        <label
+                          className="cursor-pointer text-[11px] font-semibold underline"
+                          style={{ color: 'var(--accent-brand)' }}
+                        >
+                          + Add screenshots
+                          <input
+                            type="file"
+                            multiple
+                            accept="image/png,image/jpeg,image/webp"
+                            onChange={handleGalleryFileChange}
+                            className="hidden"
+                          />
+                        </label>
+                      )}
+                    </div>
+                    {galleryImages.length > 0 && (
+                      <div className="mt-1.5 flex flex-wrap gap-1.5">
+                        {galleryImages.map((img, idx) => (
+                          <div
+                            key={idx}
+                            className="relative h-12 w-18 overflow-hidden rounded border"
+                            style={{ borderColor: 'var(--border-hairline)' }}
+                          >
+                            <img src={img} alt={`Gallery ${idx + 1}`} className="h-full w-full object-cover" />
+                            <button
+                              type="button"
+                              aria-label={`Remove screenshot ${idx + 1}`}
+                              onClick={() =>
+                                setGalleryImages((prev) => prev.filter((_, i) => i !== idx))
+                              }
+                              className="absolute top-0.5 right-0.5 flex h-4 w-4 cursor-pointer items-center justify-center rounded-full bg-black/70 text-white"
+                            >
+                              <X className="h-2.5 w-2.5" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
                 </div>
 
                 <div>

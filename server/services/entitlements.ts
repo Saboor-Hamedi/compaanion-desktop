@@ -78,5 +78,11 @@ export function sanitizeMetadataForPreview(
   if (typeof metadata.gameUrl === 'string' && metadata.gameUrl.trim()) {
     safe.hasInteractive = true;
   }
+  if (Array.isArray(metadata.galleryImages)) {
+    const clean = metadata.galleryImages
+      .filter((img): img is string => typeof img === 'string' && img.trim().length > 0)
+      .slice(0, 4);
+    if (clean.length > 0) safe.galleryImages = clean;
+  }
   return Object.keys(safe).length > 0 ? safe : undefined;
 }

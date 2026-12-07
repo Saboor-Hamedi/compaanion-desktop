@@ -7,17 +7,26 @@ import {
   runAiTutorChat,
   type RagPostContext,
 } from '../services/ai.ts';
+import { createRateLimiter } from '../services/rateLimit.ts';
 import { requirePermission } from '../services/rbac.ts';
 import { requireAuth } from '../services/session.ts';
 import type { AIMode } from '../../src/types/index.ts';
 
 export const aiRouter = Router();
 
+const aiRateLimit = createRateLimiter({
+  keyPrefix: 'ai',
+  windowMs: 15 * 60 * 1000,
+  max: 40,
+  keyByUser: true,
+  message: 'AI rate limit reached. Please wait a moment before sending more prompts.',
+});
+
 const VALID_MODES: AIMode[] = ['ask', 'summarize', 'explain', 'quiz'];
 
 // AI Tutor is administrator-only, enforced on the server (the UI hiding is
 // not a security boundary). Managers and readers receive 403.
-aiRouter.post('/chat', requireAuth, requirePermission('ai:chat'), async (req, res) => {
+aiRouter.post('/chat', requireAuth, requirePermission('ai:chat'), aiRateLimit, async (req, res) => {
   try {
     const message = String(req.body?.message || '').trim();
     const requestedMode = String(req.body?.mode || 'ask').toLowerCase() as AIMode;
@@ -94,7 +103,7 @@ aiRouter.post('/chat', requireAuth, requirePermission('ai:chat'), async (req, re
   }
 });
 
-aiRouter.post('/generate', requireAuth, requirePermission('ai:generate'), async (req, res) => {
+aiRouter.post('/generate', requireAuth, requirePermission('ai:generate'), aiRateLimit, async (req, res) => {
   try {
     const prompt = String(req.body?.prompt || '').trim();
     const tone = String(req.body?.tone || 'Professional').trim();

@@ -31,9 +31,12 @@ CREATE TABLE IF NOT EXISTS public.profiles (
     role public.user_role_enum NOT NULL DEFAULT 'reader',
     full_name VARCHAR(255) NOT NULL,
     avatar_url TEXT,
+    token_version INTEGER NOT NULL DEFAULT 1,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
+
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 1;
 
 -- ==========================================
 -- 2. POSTS TABLE
@@ -102,11 +105,14 @@ CREATE TABLE IF NOT EXISTS public.purchases (
     paypal_capture_id VARCHAR(255),
     payer_email VARCHAR(255),
     payer_name VARCHAR(255),
+    coupon_code VARCHAR(64),
     note TEXT,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     CONSTRAINT unique_user_post_purchase UNIQUE (user_id, post_id)
 );
+
+ALTER TABLE public.purchases ADD COLUMN IF NOT EXISTS coupon_code VARCHAR(64);
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_purchases_paypal_order_id_unique
     ON public.purchases(paypal_order_id)
@@ -170,6 +176,21 @@ EXCEPTION WHEN duplicate_object THEN NULL;
 END $$;
 
 -- ==========================================
+-- 6. COUPONS TABLE (Promo & Discount Codes)
+-- ==========================================
+CREATE TABLE IF NOT EXISTS public.coupons (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    code VARCHAR(64) UNIQUE NOT NULL,
+    discount_percent INTEGER NOT NULL CHECK (discount_percent >= 1 AND discount_percent <= 100),
+    max_uses INTEGER,
+    uses_count INTEGER NOT NULL DEFAULT 0,
+    expires_at TIMESTAMP WITH TIME ZONE,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+-- ==========================================
 -- INDEXES FOR SCALABLE PERFORMANCE
 -- ==========================================
 CREATE INDEX IF NOT EXISTS idx_profiles_role ON public.profiles(role);
@@ -190,6 +211,8 @@ CREATE INDEX IF NOT EXISTS idx_likes_post_id ON public.likes(post_id);
 CREATE INDEX IF NOT EXISTS idx_product_assets_post_id ON public.product_assets(post_id);
 CREATE INDEX IF NOT EXISTS idx_product_assets_post_primary ON public.product_assets(post_id, is_primary DESC, created_at ASC);
 CREATE INDEX IF NOT EXISTS idx_product_assets_kind ON public.product_assets(asset_kind);
+CREATE INDEX IF NOT EXISTS idx_coupons_code ON public.coupons(UPPER(code));
+CREATE INDEX IF NOT EXISTS idx_coupons_active ON public.coupons(is_active);
 
 -- ==========================================
 -- TRIGGERS: auto-update updated_at columns
@@ -239,6 +262,7 @@ ALTER TABLE public.purchases ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.payment_transactions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.likes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.product_assets ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.coupons ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "profiles_policy" ON public.profiles;
 DROP POLICY IF EXISTS "posts_policy" ON public.posts;
@@ -254,6 +278,8 @@ DROP POLICY IF EXISTS "Allow app access to payment_transactions" ON public.payme
 DROP POLICY IF EXISTS "Allow app access to search_history" ON public.search_history;
 DROP POLICY IF EXISTS "product_assets_policy" ON public.product_assets;
 DROP POLICY IF EXISTS "Allow app access to product_assets" ON public.product_assets;
+DROP POLICY IF EXISTS "coupons_policy" ON public.coupons;
+DROP POLICY IF EXISTS "Allow app access to coupons" ON public.coupons;
 
 -- Create private Supabase Storage bucket for paid product files (safe if storage schema absent).
 DO $$ BEGIN

@@ -2,6 +2,7 @@ import type {
   AdminAnalytics,
   AIMode,
   AIRecommendation,
+  CouponValidationResult,
   ManagedUser,
   Post,
   PostInput,
@@ -9,6 +10,7 @@ import type {
   ProductAssetKind,
   ProductAssetSummary,
   ProductType,
+  PromoCoupon,
   StoreSort,
   SystemStatus,
   UserProfile,
@@ -260,24 +262,42 @@ export const api = {
     return request(`/api/search/history${qs}`, { method: 'DELETE' });
   },
 
-  // PayPal
+  // PayPal & Promo Coupons
+  validateCoupon(postId: string, code: string): Promise<CouponValidationResult> {
+    return request('/api/payments/coupon/validate', {
+      method: 'POST',
+      body: JSON.stringify({ postId, code }),
+    });
+  },
+
   createPayPalOrder(payload: {
     postId: string;
     payerName?: string;
     payerEmail?: string;
     note?: string;
+    couponCode?: string;
   }): Promise<{
     success: boolean;
+    unlockedFree?: boolean;
     orderId: string;
     approvalUrl: string | null;
+    qrCodeDataUrl: string | null;
+    qrTargetUrl: string | null;
     mode: 'live' | 'sandbox' | 'preview';
     amount: number;
+    originalAmount?: number;
+    discountPercent?: number;
+    couponCode?: string;
     currency: string;
   }> {
     return request('/api/payments/paypal/create-order', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
+  },
+
+  checkPayPalOrderStatus(postId: string): Promise<{ unlocked: boolean }> {
+    return request(`/api/payments/paypal/order-status/${encodeURIComponent(postId)}`);
   },
 
   capturePayPalOrder(payload: {
@@ -339,5 +359,25 @@ export const api = {
 
   adminGetAnalytics(): Promise<AdminAnalytics> {
     return request('/api/admin/analytics');
+  },
+
+  adminListCoupons(): Promise<{ coupons: PromoCoupon[] }> {
+    return request('/api/admin/coupons');
+  },
+
+  adminCreateCoupon(payload: {
+    code: string;
+    discountPercent: number;
+    maxUses?: number | null;
+    expiresAt?: string | null;
+  }): Promise<{ success: boolean; coupon: PromoCoupon }> {
+    return request('/api/admin/coupons', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  adminDeleteCoupon(id: string): Promise<{ success: boolean }> {
+    return request(`/api/admin/coupons/${encodeURIComponent(id)}`, { method: 'DELETE' });
   },
 };

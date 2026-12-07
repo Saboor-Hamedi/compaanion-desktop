@@ -1,11 +1,15 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Bookmark,
+  ChevronLeft,
+  ChevronRight,
   Edit3,
+  ExternalLink,
   Heart,
   Lock,
   Maximize2,
+  Minimize2,
   Share2,
   Trash2,
   X,
@@ -17,6 +21,7 @@ import { isProductLocked, productTypeMeta } from '../../utils/products.ts';
 import { canManagePosts } from '../../utils/roles.ts';
 import { ConfirmModal } from '../ui/ConfirmModal.tsx';
 import { CoverMedia } from '../ui/CoverMedia.tsx';
+import { DesktopDownloadBanner } from '../ui/DesktopDownloadBanner.tsx';
 import { MarkdownContent } from '../ui/MarkdownContent.tsx';
 import { AudioReaderBar } from './AudioReaderBar.tsx';
 import { InteractiveProductPlayer } from './InteractiveProductPlayer.tsx';
@@ -52,16 +57,38 @@ export function PostDetailView({
   const { user } = useAuth();
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [focusMode, setFocusMode] = useState(false);
+
+  const previewImages = useMemo(() => {
+    const imgs: string[] = [];
+    if (post.coverImage) imgs.push(post.coverImage);
+    if (Array.isArray(post.metadata?.galleryImages)) {
+      for (const img of post.metadata.galleryImages) {
+        if (typeof img === 'string' && img.trim() && !imgs.includes(img)) {
+          imgs.push(img);
+        }
+      }
+    }
+    return imgs;
+  }, [post.coverImage, post.metadata]);
 
   useEffect(() => {
-    if (!lightboxOpen) return;
+    if (lightboxIndex === null) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setLightboxOpen(false);
+      if (e.key === 'Escape') setLightboxIndex(null);
+      if (e.key === 'ArrowRight' && previewImages.length > 1) {
+        setLightboxIndex((i) => (i === null ? null : (i + 1) % previewImages.length));
+      }
+      if (e.key === 'ArrowLeft' && previewImages.length > 1) {
+        setLightboxIndex((i) =>
+          i === null ? null : (i - 1 + previewImages.length) % previewImages.length
+        );
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [lightboxOpen]);
+  }, [lightboxIndex, previewImages.length]);
 
   const canModify = canManagePosts(user);
 
@@ -99,181 +126,173 @@ export function PostDetailView({
   };
 
   return (
-    <article className="mx-auto max-w-3xl px-4 py-8 sm:px-6 lg:py-12">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <button
-          type="button"
-          onClick={onBack}
-          className="inline-flex cursor-pointer items-center gap-2 text-sm font-medium transition-opacity hover:opacity-75"
-          style={{ color: 'var(--text-secondary)' }}
-        >
-          <ArrowLeft className="h-4 w-4" />
-          <span>{backLabel}</span>
-        </button>
-
-        <div className="flex items-center gap-2">
-          {canModify && (
-            <>
-              <button
-                type="button"
-                onClick={() => onEdit(post)}
-                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border px-3 text-xs font-semibold transition-opacity hover:opacity-80"
-                style={{
-                  borderColor: 'var(--border-hairline)',
-                  color: 'var(--text-primary)',
-                }}
-              >
-                <Edit3 className="h-3.5 w-3.5" />
-                <span>Edit</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setConfirmDeleteOpen(true)}
-                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border px-3 text-xs font-semibold transition-opacity hover:opacity-80"
-                style={{
-                  borderColor: 'var(--border-hairline)',
-                  color: 'var(--status-error)',
-                }}
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                <span>Delete</span>
-              </button>
-            </>
-          )}
-        </div>
-      </div>
-
-      <header className="mt-8 border-b pb-6" style={{ borderColor: 'var(--border-hairline)' }}>
-        <div
-          className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium"
-          style={{ color: 'var(--text-secondary)' }}
-        >
-          <span style={{ color: 'var(--accent-brand)' }}>{post.category || 'Editorial'}</span>
-          {post.productType !== 'article' && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span
-                className="rounded-full border px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide"
-                style={{ borderColor: 'var(--border-hairline)', color: typeMeta.accent }}
-              >
-                {typeMeta.label}
-              </span>
-            </>
-          )}
-          <span aria-hidden="true">·</span>
-          <span>{post.productType === 'game' ? 'Interactive' : estimateReadingTime(post.content)}</span>
-          <span aria-hidden="true">·</span>
-          <span className="font-mono tabular-nums">
-            {post.price > 0
-              ? post.hasPurchased
-                ? `Unlocked (${formatPrice(post.price)})`
-                : formatPrice(post.price)
-              : 'Free'}
-          </span>
-          {post.tone && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span>{post.tone} tone</span>
-            </>
-          )}
-        </div>
-
-        <h1
-          className="mt-3 font-serif text-3xl font-semibold leading-tight tracking-tight text-balance sm:text-4xl lg:text-[42px]"
-          style={{ color: 'var(--text-primary)' }}
-        >
-          {post.title}
-        </h1>
-
-        <div className="mt-5 flex flex-wrap items-center justify-between gap-4">
-          <div className="text-sm" style={{ color: 'var(--text-secondary)' }}>
-            <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
-              {post.author}
-            </span>
-            <span className="mx-2" aria-hidden="true">·</span>
-            <span>Published {timeAgo(post.createdAt)}</span>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => onToggleLike(post)}
-              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border px-3 text-xs font-semibold tabular-nums transition-opacity hover:opacity-80"
-              style={{
-                borderColor: 'var(--border-hairline)',
-                color: post.isLiked ? 'var(--accent-brand)' : 'var(--text-primary)',
-              }}
-            >
-              <Heart className={`h-3.5 w-3.5 ${post.isLiked ? 'fill-current' : ''}`} />
-              <span>{formatCount(post.likes)}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onToggleBookmark(post)}
-              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border px-3 text-xs font-semibold transition-opacity hover:opacity-80"
-              style={{
-                borderColor: 'var(--border-hairline)',
-                color: isBookmarked ? 'var(--accent-brand)' : 'var(--text-primary)',
-              }}
-            >
-              <Bookmark className={`h-3.5 w-3.5 ${isBookmarked ? 'fill-current' : ''}`} />
-              <span>{isBookmarked ? 'Saved' : 'Save'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onShare(post)}
-              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border px-3 text-xs font-semibold transition-opacity hover:opacity-80"
-              style={{
-                borderColor: 'var(--border-hairline)',
-                color: 'var(--text-primary)',
-              }}
-            >
-              <Share2 className="h-3.5 w-3.5" />
-              <span>Share</span>
-            </button>
-          </div>
-        </div>
-      </header>
-
-      {(post.coverImage || post.thumbnailStyle) && (
-        <div
-          className={`group relative mt-6 max-w-md overflow-hidden rounded-xl border ${
-            post.coverImage ? 'cursor-zoom-in' : ''
-          }`}
-          style={{ borderColor: 'var(--border-hairline)' }}
-          onClick={() => {
-            if (post.coverImage) setLightboxOpen(true);
-          }}
-          role={post.coverImage ? 'button' : undefined}
-          tabIndex={post.coverImage ? 0 : undefined}
-          aria-label={post.coverImage ? `Open full preview of ${post.title}` : undefined}
-          onKeyDown={(e) => {
-            if (post.coverImage && (e.key === 'Enter' || e.key === ' ')) {
-              e.preventDefault();
-              setLightboxOpen(true);
-            }
-          }}
-        >
+    <article
+      className={`mx-auto px-4 py-5 transition-all duration-300 sm:px-6 lg:py-8 ${
+        focusMode ? 'max-w-2xl' : 'max-w-3xl'
+      }`}
+    >
+      {/* Mobile-style Integrated Editorial Hero — zero heavy shadow or thick border,
+          with Back, Focus, Edit, Delete, title, and actions subtly built inside. */}
+      <header className="relative overflow-hidden rounded-2xl" style={{ backgroundColor: 'var(--bg-muted)' }}>
+        <div className="relative h-[280px] w-full sm:h-[340px]">
           <CoverMedia
             src={post.coverImage}
             alt={post.title}
             title={post.title}
             category={post.category}
             thumbnailStyle={post.thumbnailStyle}
-            className="aspect-[16/9] w-full"
+            className="h-full w-full"
           />
-          {post.coverImage && (
-            <div className="pointer-events-none absolute top-3 right-3 flex items-center gap-1 rounded-full bg-black/65 px-2.5 py-1 text-[11px] font-medium text-white opacity-90 backdrop-blur-xs transition-opacity group-hover:opacity-100">
-              <Maximize2 className="h-3 w-3" />
-              <span>View full</span>
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/82 via-black/32 to-black/28"
+          />
+
+          {/* Top subtle floating controls integrated inside the hero */}
+          <div className="absolute inset-x-3 top-3 z-10 flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={onBack}
+              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-black/30 px-3 text-xs font-semibold text-white/95 backdrop-blur-md transition-colors hover:bg-black/48"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>{backLabel}</span>
+            </button>
+
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setFocusMode((v) => !v)}
+                aria-pressed={focusMode}
+                title={focusMode ? 'Exit focus mode' : 'Focus reading mode'}
+                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-black/30 px-3 text-xs font-semibold text-white/95 backdrop-blur-md transition-colors hover:bg-black/48"
+              >
+                {focusMode ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+                <span>{focusMode ? 'Exit' : 'Focus'}</span>
+              </button>
+
+              {post.coverImage && (
+                <button
+                  type="button"
+                  onClick={() => setLightboxIndex(0)}
+                  title="View full image"
+                  aria-label="View full image"
+                  className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-black/30 text-white/95 backdrop-blur-md transition-colors hover:bg-black/48"
+                >
+                  <Maximize2 className="h-3.5 w-3.5" />
+                </button>
+              )}
+
+              {canModify && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onEdit(post)}
+                    title="Edit post"
+                    aria-label="Edit post"
+                    className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-full bg-black/30 px-2.5 text-xs font-semibold text-white/95 backdrop-blur-md transition-colors hover:bg-black/48"
+                  >
+                    <Edit3 className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Edit</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteOpen(true)}
+                    title="Delete post"
+                    aria-label="Delete post"
+                    className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-black/30 text-red-200 backdrop-blur-md transition-colors hover:bg-red-600/75 hover:text-white"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </>
+              )}
             </div>
-          )}
-          {isLocked && (post.productType === 'game' || post.metadata?.hasInteractive) && (
-            <div className="pointer-events-none absolute right-3 bottom-3 flex items-center gap-1.5 rounded-full bg-black/70 px-3 py-1.5 text-[11px] font-semibold text-white backdrop-blur-xs">
-              <Lock className="h-3 w-3" />
-              <span>Interactive Preview · Unlock to Play</span>
+          </div>
+
+          {/* Bottom editorial title, badges, author & subtle action pills */}
+          <div className="absolute inset-x-0 bottom-0 z-10 p-5 text-white sm:p-7">
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
+              <span className="rounded-full bg-white/18 px-2.5 py-0.5 backdrop-blur-md">
+                {post.category || 'Editorial'}
+              </span>
+              {post.productType !== 'article' && (
+                <span className="rounded-full bg-white/18 px-2.5 py-0.5 uppercase tracking-wide backdrop-blur-md">
+                  {typeMeta.label}
+                </span>
+              )}
+              <span className="rounded-full bg-white/14 px-2.5 py-0.5 backdrop-blur-md">
+                {post.productType === 'game' ? 'Interactive' : estimateReadingTime(post.content)}
+              </span>
+              <span className="rounded-full bg-white/18 px-2.5 py-0.5 font-mono tabular-nums backdrop-blur-md">
+                {post.price > 0
+                  ? post.hasPurchased
+                    ? `Unlocked · ${formatPrice(post.price)}`
+                    : formatPrice(post.price)
+                  : 'Free'}
+              </span>
             </div>
-          )}
+
+            <h1 className="mt-2.5 font-serif text-2xl font-bold leading-tight tracking-tight text-balance text-white sm:text-3xl lg:text-[36px]">
+              {post.title}
+            </h1>
+
+            <div className="mt-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="text-xs text-white/80">
+                <span className="font-semibold text-white">{post.author}</span>
+                <span className="mx-1.5" aria-hidden="true">·</span>
+                <span>{timeAgo(post.createdAt)}</span>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onToggleLike(post)}
+                  className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-white/15 px-3 text-xs font-semibold text-white tabular-nums backdrop-blur-md transition-colors hover:bg-white/25"
+                >
+                  <Heart className={`h-3.5 w-3.5 ${post.isLiked ? 'fill-red-400 text-red-400' : ''}`} />
+                  <span>{formatCount(post.likes)}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onToggleBookmark(post)}
+                  className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-white/15 px-3 text-xs font-semibold text-white backdrop-blur-md transition-colors hover:bg-white/25"
+                >
+                  <Bookmark className={`h-3.5 w-3.5 ${isBookmarked ? 'fill-white' : ''}`} />
+                  <span>{isBookmarked ? 'Saved' : 'Save'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onShare(post)}
+                  aria-label="Share"
+                  className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-white/15 text-white backdrop-blur-md transition-colors hover:bg-white/25"
+                >
+                  <Share2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      {/* Optional extra preview screenshots strip */}
+      {previewImages.length > 1 && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          {previewImages.slice(1).map((img, idx) => (
+            <button
+              key={idx}
+              type="button"
+              onClick={() => setLightboxIndex(idx + 1)}
+              aria-label={`View screenshot ${idx + 2}`}
+              className="h-14 w-24 cursor-pointer overflow-hidden rounded-xl transition-opacity hover:opacity-85"
+            >
+              <img
+                src={img}
+                alt={`${post.title} screenshot ${idx + 2}`}
+                referrerPolicy="no-referrer"
+                className="h-full w-full object-cover"
+              />
+            </button>
+          ))}
         </div>
       )}
 
@@ -309,16 +328,15 @@ export function PostDetailView({
               />
             </div>
 
-            <div
-              className="mt-6 rounded-xl border p-8 text-center"
-              style={{
-                backgroundColor: 'var(--bg-surface)',
-                borderColor: 'var(--border-hairline)',
-              }}
-            >
-              <Lock className="mx-auto h-7 w-7" style={{ color: 'var(--paypal-blue)' }} />
+            <div className="bento-tile mt-6 p-8 text-center">
+              <span
+                className="mx-auto inline-flex h-12 w-12 items-center justify-center rounded-2xl"
+                style={{ backgroundColor: 'var(--tint-lesson-bg)', color: 'var(--paypal-blue)' }}
+              >
+                <Lock className="h-6 w-6" />
+              </span>
               <h2
-                className="mt-3 font-serif text-2xl font-semibold"
+                className="mt-3.5 font-serif text-2xl font-bold"
                 style={{ color: 'var(--text-primary)' }}
               >
                 {unlockCta}
@@ -334,14 +352,27 @@ export function PostDetailView({
                 .
               </p>
 
-              <button
-                type="button"
-                onClick={() => onOpenPayPal(post)}
-                className="mt-6 inline-flex cursor-pointer items-center gap-2 rounded-md px-6 py-3 text-sm font-semibold text-white transition-opacity hover:opacity-90"
-                style={{ backgroundColor: 'var(--paypal-blue)' }}
-              >
-                <span>Unlock with PayPal · {formatPrice(post.price)}</span>
-              </button>
+              <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                {post.metadata?.demoUrl && (
+                  <a
+                    href={post.metadata.demoUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="bento-btn-soft h-11 px-5 text-sm no-underline"
+                  >
+                    <ExternalLink className="h-4 w-4" />
+                    <span>Try Free Demo</span>
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onOpenPayPal(post)}
+                  className="bento-btn-primary h-11 cursor-pointer px-6 text-sm"
+                  style={{ backgroundColor: 'var(--paypal-blue)' }}
+                >
+                  <span>Unlock with PayPal · {formatPrice(post.price)}</span>
+                </button>
+              </div>
             </div>
           </div>
         ) : (
@@ -353,28 +384,64 @@ export function PostDetailView({
         )}
       </div>
 
-      {lightboxOpen && post.coverImage && (
+      {!focusMode && (
+        <div className="mt-12">
+          <DesktopDownloadBanner compact />
+        </div>
+      )}
+
+      {lightboxIndex !== null && previewImages[lightboxIndex] && (
         <div
           role="dialog"
           aria-modal="true"
           aria-label={`${post.title} full preview`}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4 backdrop-blur-xs"
-          onClick={() => setLightboxOpen(false)}
+          onClick={() => setLightboxIndex(null)}
         >
           <button
             type="button"
             aria-label="Close preview"
-            onClick={() => setLightboxOpen(false)}
+            onClick={() => setLightboxIndex(null)}
             className="fixed top-12 right-5 inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full bg-white/15 text-white transition-colors hover:bg-white/25"
           >
             <X className="h-5 w-5" />
           </button>
+
+          {previewImages.length > 1 && (
+            <>
+              <button
+                type="button"
+                aria-label="Previous screenshot"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setLightboxIndex((i) =>
+                    i === null ? null : (i - 1 + previewImages.length) % previewImages.length
+                  );
+                }}
+                className="fixed left-4 inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-full bg-white/15 text-white transition-colors hover:bg-white/25"
+              >
+                <ChevronLeft className="h-5 w-5" />
+              </button>
+              <button
+                type="button"
+                aria-label="Next screenshot"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setLightboxIndex((i) => (i === null ? null : (i + 1) % previewImages.length));
+                }}
+                className="fixed right-4 inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-full bg-white/15 text-white transition-colors hover:bg-white/25"
+              >
+                <ChevronRight className="h-5 w-5" />
+              </button>
+            </>
+          )}
+
           <img
-            src={post.coverImage}
-            alt={post.title}
+            src={previewImages[lightboxIndex]}
+            alt={`${post.title} preview ${lightboxIndex + 1}`}
             referrerPolicy="no-referrer"
             onClick={(e) => e.stopPropagation()}
-            className="max-h-[85vh] max-w-[92vw] rounded-xl border border-white/15 object-contain shadow-2xl"
+            className="max-h-[85vh] max-w-[90vw] rounded-xl border border-white/15 object-contain shadow-2xl"
           />
         </div>
       )}

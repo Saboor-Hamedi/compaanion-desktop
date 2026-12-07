@@ -7,68 +7,153 @@
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
+/* ============================================================
+   Companion — Soft Bento Atelier Design System
+   Signature tactile modular tiles, organic radii, muted pastel
+   category tints, and calm Apple/Linear-inspired micro-motion.
+   ============================================================ */
+
 :root,
 [data-theme="paper"] {
-  --bg-canvas: #F7F6F2;
+  --bg-canvas: #F3F2EE;
   --bg-surface: #FFFFFF;
-  --bg-muted: #EFECE6;
-  --text-primary: #141413;
-  --text-secondary: #686660;
+  --bg-muted: #ECEAE3;
+  --text-primary: #161513;
+  --text-secondary: #67655E;
   --text-inverse: #FFFFFF;
-  --border-hairline: #E4E2DC;
-  --accent-brand: #C83E37;
-  --accent-brand-hover: #AD322C;
-  --accent-ink: #141413;
+  --border-hairline: rgba(22, 21, 19, 0.085);
+  --border-strong: rgba(22, 21, 19, 0.14);
+  --accent-brand: #C94A38;
+  --accent-brand-hover: #B03C2B;
+  --accent-ink: #161513;
   --paypal-blue: #003087;
   --paypal-blue-hover: #002366;
-  --status-success: #047857;
+  --status-success: #15803D;
   --status-error: #DC2626;
   --reader-scale: 1;
-  /* Shared 5px corner radius for all app chrome (titlebar, activity bar, island dock). */
-  --chrome-radius: 5px;
+  --chrome-radius: 9px;
+
+  /* Soft Bento Atelier pastel tints */
+  --tint-article-bg: #EEF3F7;
+  --tint-article-fg: #34546E;
+  --tint-lesson-bg: #F1EEFA;
+  --tint-lesson-fg: #5B46A8;
+  --tint-game-bg: #EAF6F0;
+  --tint-game-fg: #137850;
+  --tint-amber-bg: #FBF3E2;
+  --tint-amber-fg: #995C10;
+  --tint-rose-bg: #FCEEEB;
+  --tint-rose-fg: #B83D2D;
+  --tint-accent-bg: rgba(201, 74, 56, 0.1);
+
+  /* Layered tactile shadows & specular highlight */
+  --bento-radius: 22px;
+  --bento-radius-sm: 14px;
+  --bento-inner-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --bento-shadow:
+    0 1px 2px rgba(22, 21, 19, 0.04),
+    0 10px 28px -18px rgba(22, 21, 19, 0.16);
+  --bento-shadow-hover:
+    0 2px 6px rgba(22, 21, 19, 0.06),
+    0 18px 38px -18px rgba(22, 21, 19, 0.24);
+  --canvas-glow: radial-gradient(
+    900px 420px at 50% -120px,
+    rgba(201, 74, 56, 0.055),
+    transparent 70%
+  );
 }
 
-/* Exactly one password-reveal eye: suppress the native Edge/WebView2 eye
-   (::selection-free `::-ms-reveal`) and clear control so the custom toggle
-   in PasswordInput is the only one ever rendered. */
+/* Exactly one password-reveal eye: suppress native Edge/WebView2 eye */
 .password-input::-ms-reveal,
 .password-input::-ms-clear {
   display: none;
 }
 
 [data-theme="warm"] {
-  --bg-canvas: #F3EEE4;
-  --bg-surface: #FCF9F2;
-  --bg-muted: #EAE3D5;
-  --text-primary: #221D18;
-  --text-secondary: #786E62;
-  --text-inverse: #FCF9F2;
-  --border-hairline: #E0D6C4;
-  --accent-brand: #B83B32;
-  --accent-brand-hover: #9B2E26;
-  --accent-ink: #221D18;
+  --bg-canvas: #EFE9DD;
+  --bg-surface: #FBF8F1;
+  --bg-muted: #E6DEC9;
+  --text-primary: #211C16;
+  --text-secondary: #756B5E;
+  --text-inverse: #FBF8F1;
+  --border-hairline: rgba(33, 28, 22, 0.095);
+  --border-strong: rgba(33, 28, 22, 0.16);
+  --accent-brand: #B94032;
+  --accent-brand-hover: #9C3226;
+  --accent-ink: #211C16;
   --paypal-blue: #003087;
   --paypal-blue-hover: #002366;
-  --status-success: #047857;
+  --status-success: #166534;
   --status-error: #B91C1C;
+
+  --tint-article-bg: #E7ECEF;
+  --tint-article-fg: #344F64;
+  --tint-lesson-bg: #ECE7F5;
+  --tint-lesson-fg: #58439C;
+  --tint-game-bg: #E4F0E9;
+  --tint-game-fg: #186B4A;
+  --tint-amber-bg: #F6EAD2;
+  --tint-amber-fg: #8C510B;
+  --tint-rose-bg: #F7E5DF;
+  --tint-rose-fg: #A8382B;
+  --tint-accent-bg: rgba(185, 64, 50, 0.1);
+
+  --bento-inner-highlight: inset 0 1px 0 rgba(255, 253, 248, 0.85);
+  --bento-shadow:
+    0 1px 2px rgba(33, 28, 22, 0.045),
+    0 10px 28px -18px rgba(33, 28, 22, 0.18);
+  --bento-shadow-hover:
+    0 2px 6px rgba(33, 28, 22, 0.07),
+    0 18px 38px -18px rgba(33, 28, 22, 0.25);
+  --canvas-glow: radial-gradient(
+    900px 420px at 50% -120px,
+    rgba(185, 64, 50, 0.06),
+    transparent 70%
+  );
 }
 
 [data-theme="night"],
 .dark {
-  --bg-canvas: #0C0E12;
-  --bg-surface: #14171F;
-  --bg-muted: #1D222D;
-  --text-primary: #F2F4F7;
-  --text-secondary: #98A0AE;
-  --text-inverse: #0C0E12;
-  --border-hairline: #252B39;
-  --accent-brand: #F06A6A;
-  --accent-brand-hover: #E05555;
-  --accent-ink: #F2F4F7;
+  --bg-canvas: #0B0D12;
+  --bg-surface: #131720;
+  --bg-muted: #1B202C;
+  --text-primary: #F3F5F8;
+  --text-secondary: #98A1B0;
+  --text-inverse: #0B0D12;
+  --border-hairline: rgba(255, 255, 255, 0.075);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --accent-brand: #F07167;
+  --accent-brand-hover: #E25B51;
+  --accent-ink: #F3F5F8;
   --paypal-blue: #0070BA;
   --paypal-blue-hover: #005A96;
-  --status-success: #10B981;
+  --status-success: #34D399;
   --status-error: #F87171;
+
+  --tint-article-bg: rgba(96, 165, 250, 0.13);
+  --tint-article-fg: #93C5FD;
+  --tint-lesson-bg: rgba(167, 139, 250, 0.14);
+  --tint-lesson-fg: #C4B5FD;
+  --tint-game-bg: rgba(52, 211, 153, 0.13);
+  --tint-game-fg: #6EE7B7;
+  --tint-amber-bg: rgba(251, 191, 36, 0.13);
+  --tint-amber-fg: #FCD34D;
+  --tint-rose-bg: rgba(248, 113, 113, 0.14);
+  --tint-rose-fg: #FCA5A5;
+  --tint-accent-bg: rgba(240, 113, 103, 0.15);
+
+  --bento-inner-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  --bento-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.35),
+    0 14px 32px -18px rgba(0, 0, 0, 0.65);
+  --bento-shadow-hover:
+    0 4px 12px rgba(0, 0, 0, 0.45),
+    0 22px 44px -18px rgba(0, 0, 0, 0.8);
+  --canvas-glow: radial-gradient(
+    900px 420px at 50% -120px,
+    rgba(240, 113, 103, 0.08),
+    transparent 70%
+  );
 }
 
 html {
@@ -77,36 +162,248 @@ html {
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  scroll-behavior: smooth;
-  /* Reserve the scrollbar gutter permanently: the layout never shifts
-     sideways when a scrollbar appears/disappears (no whole-window shake). */
-  scrollbar-gutter: stable;
-  /* Touchpad/mouse-wheel scrolling must never drag the whole window
-     sideways or rubber-band the chrome: horizontal overflow is clipped
-     and overscroll bounce/chaining is disabled. */
-  overflow-x: clip;
+  height: 100%;
+  overflow: hidden;
   overscroll-behavior: none;
 }
 
 body {
   background-color: var(--bg-canvas);
+  background-image: var(--canvas-glow);
+  background-attachment: fixed;
   color: var(--text-primary);
   margin: 0;
-  min-height: 100vh;
-  /* Clip (not hidden) blocks horizontal rubber-band/overflow movement from
-     touchpads without creating a scroll container that breaks sticky bars. */
-  overflow-x: clip;
-  transition: background-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
-    color 180ms cubic-bezier(0.16, 1, 0.3, 1);
+  height: 100%;
+  overflow: hidden;
+  transition: background-color 200ms cubic-bezier(0.16, 1, 0.3, 1),
+    color 200ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* Dedicated scroll container sitting cleanly BELOW the fixed titlebar,
+   with razor-slim 5px premium translucent pill scrollbars across the app. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--text-secondary) 18%, transparent) transparent;
+}
+
+.app-scroll-viewport {
+  scrollbar-gutter: stable;
+  scroll-behavior: smooth;
+  overscroll-behavior: contain;
+}
+
+.app-scroll-viewport::-webkit-scrollbar,
+*::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.app-scroll-viewport::-webkit-scrollbar-button,
+*::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.app-scroll-viewport::-webkit-scrollbar-track,
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.app-scroll-viewport::-webkit-scrollbar-thumb,
+*::-webkit-scrollbar-thumb {
+  background-color: color-mix(in srgb, var(--text-secondary) 16%, transparent);
+  border-radius: 9999px;
+  transition: background-color 180ms ease;
+}
+
+.app-scroll-viewport:hover::-webkit-scrollbar-thumb,
+*:hover::-webkit-scrollbar-thumb {
+  background-color: color-mix(in srgb, var(--text-secondary) 28%, transparent);
+}
+
+.app-scroll-viewport::-webkit-scrollbar-thumb:hover,
+*::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, var(--text-secondary) 46%, transparent);
+}
+
+.app-scroll-viewport::-webkit-scrollbar-corner,
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Custom Soft Bento Select Popover */
+@keyframes bento-popover-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.bento-select-popover {
+  background-color: color-mix(in srgb, var(--bg-surface) 94%, transparent);
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  box-shadow:
+    var(--bento-inner-highlight),
+    0 14px 36px -12px rgba(0, 0, 0, 0.28),
+    0 4px 12px -4px rgba(0, 0, 0, 0.12);
+  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  animation: bento-popover-in 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes bento-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.bento-view-enter {
+  animation: bento-fade-in 210ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .dark body {
-  letter-spacing: 0.008em;
+  letter-spacing: 0.006em;
+}
+
+/* ============================================================
+   Signature Soft Bento Atelier Primitives
+   ============================================================ */
+
+.bento-tile {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--bento-radius);
+  box-shadow: var(--bento-inner-highlight), var(--bento-shadow);
+  transition:
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 200ms ease,
+    background-color 200ms ease;
+}
+
+.bento-tile-interactive {
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .bento-tile-interactive:hover {
+    transform: translateY(-2.5px);
+    border-color: var(--border-strong);
+    box-shadow: var(--bento-inner-highlight), var(--bento-shadow-hover);
+  }
+}
+
+.bento-tile-interactive:active {
+  transform: translateY(0) scale(0.992);
+}
+
+.bento-well {
+  background-color: var(--bg-muted);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--bento-radius-sm);
+}
+
+.bento-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  border-radius: 9999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1;
+  padding: 0.35rem 0.7rem;
+  letter-spacing: 0.01em;
+}
+
+.bento-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border-radius: 9999px;
+  background-color: var(--accent-brand);
+  color: #ffffff;
+  font-weight: 600;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 6px 18px -8px color-mix(in srgb, var(--accent-brand) 75%, transparent);
+  transition:
+    background-color 160ms ease,
+    transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 180ms ease;
+}
+
+@media (hover: hover) {
+  .bento-btn-primary:hover {
+    background-color: var(--accent-brand-hover);
+    transform: translateY(-1px);
+  }
+}
+
+.bento-btn-primary:active {
+  transform: scale(0.97);
+}
+
+.bento-btn-soft {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  border-radius: 9999px;
+  background-color: var(--bg-muted);
+  color: var(--text-primary);
+  border: 1px solid var(--border-hairline);
+  font-weight: 600;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease,
+    transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (hover: hover) {
+  .bento-btn-soft:hover {
+    border-color: var(--border-strong);
+    background-color: color-mix(in srgb, var(--bg-surface) 70%, var(--bg-muted));
+  }
+}
+
+.bento-btn-soft:active {
+  transform: scale(0.97);
+}
+
+.bento-input {
+  background-color: var(--bg-muted);
+  border: 1px solid var(--border-hairline);
+  border-radius: 14px;
+  color: var(--text-primary);
+  transition:
+    border-color 160ms ease,
+    background-color 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.bento-input:focus-within,
+.bento-input:focus {
+  background-color: var(--bg-surface);
+  border-color: color-mix(in srgb, var(--accent-brand) 55%, var(--border-strong));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-brand) 14%, transparent);
+  outline: none;
 }
 
 .reader-prose {
   font-size: calc(0.975rem * var(--reader-scale, 1));
-  line-height: 1.75;
+  line-height: 1.78;
 }
 
 .reader-prose > p:first-of-type::first-letter {

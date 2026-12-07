@@ -1,6 +1,6 @@
 import React from 'react';
-import { Bookmark, Heart, Lock, PlayCircle, Share2 } from 'lucide-react';
-import type { Post } from '../../types/index.ts';
+import { Bookmark, Heart, Lock, LockOpen, PlayCircle, Share2 } from 'lucide-react';
+import type { Post, ProductType } from '../../types/index.ts';
 import {
   estimateReadingTime,
   formatCount,
@@ -22,6 +22,34 @@ interface PostCardProps {
   onShare: (post: Post) => void;
 }
 
+function getProductTint(type: ProductType): { bg: string; fg: string } {
+  switch (type) {
+    case 'game':
+      return { bg: 'var(--tint-game-bg)', fg: 'var(--tint-game-fg)' };
+    case 'lesson':
+      return { bg: 'var(--tint-lesson-bg)', fg: 'var(--tint-lesson-fg)' };
+    default:
+      return { bg: 'var(--tint-article-bg)', fg: 'var(--tint-article-fg)' };
+  }
+}
+
+function getCategoryTint(category?: string): { bg: string; fg: string } {
+  const key = (category || '').toLowerCase();
+  if (key.includes('study') || key.includes('tips')) {
+    return { bg: 'var(--tint-amber-bg)', fg: 'var(--tint-amber-fg)' };
+  }
+  if (key.includes('resource')) {
+    return { bg: 'var(--tint-game-bg)', fg: 'var(--tint-game-fg)' };
+  }
+  if (key.includes('question')) {
+    return { bg: 'var(--tint-lesson-bg)', fg: 'var(--tint-lesson-fg)' };
+  }
+  if (key.includes('discussion')) {
+    return { bg: 'var(--tint-rose-bg)', fg: 'var(--tint-rose-fg)' };
+  }
+  return { bg: 'var(--tint-article-bg)', fg: 'var(--tint-article-fg)' };
+}
+
 export function PostCard({
   post,
   variant = 'grid',
@@ -32,70 +60,85 @@ export function PostCard({
   onShare,
 }: PostCardProps) {
   const typeMeta = productTypeMeta(post.productType);
+  const typeTint = getProductTint(post.productType);
+  const catTint = getCategoryTint(post.category);
   const isPaidLocked = post.price > 0 && !post.hasPurchased;
   const hasVideo = Boolean(extractYouTubeId(post.youtubeUrl));
   const readTime = estimateReadingTime(post.content);
-  const deck = stripMarkdownExcerpt(post.content, variant === 'lead' ? 210 : 130);
+  const deck = stripMarkdownExcerpt(post.content, variant === 'lead' ? 200 : 125);
+  const authorInitial = (post.author || 'C').trim()[0]?.toUpperCase() || 'C';
 
   if (variant === 'lead') {
     return (
       <article
         onClick={() => onOpen(post)}
-        className="group grid cursor-pointer grid-cols-1 items-stretch overflow-hidden rounded-xl border transition-colors lg:grid-cols-12"
-        style={{
-          backgroundColor: 'var(--bg-surface)',
-          borderColor: 'var(--border-hairline)',
-        }}
+        className="bento-tile bento-tile-interactive group grid grid-cols-1 items-stretch overflow-hidden p-3 sm:p-3.5 lg:grid-cols-12 lg:gap-2"
       >
-        <div className="lg:col-span-7">
+        <div className="relative overflow-hidden rounded-[16px] lg:col-span-7">
           <CoverMedia
             src={post.coverImage}
             alt={post.title}
             title={post.title}
             category={post.category}
             thumbnailStyle={post.thumbnailStyle}
-            className="aspect-[16/10] w-full lg:h-full lg:aspect-auto"
+            className="aspect-[16/10] w-full transition-transform duration-500 ease-out group-hover:scale-[1.03] lg:h-full lg:aspect-auto"
           />
+          {post.price > 0 && (
+            <span
+              className="bento-pill absolute top-3 right-3 backdrop-blur-md"
+              style={{
+                backgroundColor: post.hasPurchased
+                  ? 'var(--tint-game-bg)'
+                  : 'color-mix(in srgb, var(--bg-surface) 88%, transparent)',
+                color: post.hasPurchased ? 'var(--tint-game-fg)' : 'var(--text-primary)',
+                border: '1px solid var(--border-hairline)',
+              }}
+            >
+              {isPaidLocked ? <Lock className="h-3 w-3" /> : <LockOpen className="h-3 w-3" />}
+              <span className="font-mono tabular-nums">
+                {post.hasPurchased ? 'Unlocked' : formatPrice(post.price)}
+              </span>
+            </span>
+          )}
         </div>
 
-        <div className="flex flex-col justify-between p-6 sm:p-8 lg:col-span-5">
+        <div className="flex flex-col justify-between p-4 sm:p-6 lg:col-span-5">
           <div>
-            <div
-              className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium"
-              style={{ color: 'var(--text-secondary)' }}
-            >
-              <span style={{ color: 'var(--accent-brand)' }}>{post.category || 'Editorial'}</span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span
+                className="bento-pill"
+                style={{ backgroundColor: catTint.bg, color: catTint.fg }}
+              >
+                {post.category || 'Editorial'}
+              </span>
               {post.productType !== 'article' && (
                 <span
-                  className="rounded-full border px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide"
-                  style={{ borderColor: 'var(--border-hairline)', color: typeMeta.accent }}
+                  className="bento-pill uppercase"
+                  style={{ backgroundColor: typeTint.bg, color: typeTint.fg }}
                 >
                   {typeMeta.label}
                 </span>
               )}
-              <span aria-hidden="true">·</span>
-              <span>{post.productType === 'game' ? 'Interactive' : readTime}</span>
-              <span aria-hidden="true">·</span>
-              <span className="font-mono tabular-nums">{formatPrice(post.price)}</span>
               {hasVideo && (
-                <>
-                  <span aria-hidden="true">·</span>
-                  <span className="inline-flex items-center gap-1">
-                    <PlayCircle className="h-3.5 w-3.5" /> Video
-                  </span>
-                </>
+                <span
+                  className="bento-pill"
+                  style={{ backgroundColor: 'var(--bg-muted)', color: 'var(--text-secondary)' }}
+                >
+                  <PlayCircle className="h-3 w-3" />
+                  Video
+                </span>
               )}
             </div>
 
             <h2
-              className="mt-3 font-serif text-2xl font-semibold leading-tight tracking-tight text-balance transition-opacity group-hover:opacity-80 sm:text-3xl"
+              className="mt-3.5 font-serif text-2xl font-bold leading-snug tracking-tight text-balance sm:text-[1.75rem]"
               style={{ color: 'var(--text-primary)' }}
             >
               {post.title}
             </h2>
 
             <p
-              className="mt-4 text-sm leading-relaxed"
+              className="mt-3 text-sm leading-relaxed"
               style={{ color: 'var(--text-secondary)' }}
             >
               {deck}
@@ -103,52 +146,56 @@ export function PostCard({
           </div>
 
           <div
-            className="mt-6 flex items-center justify-between border-t pt-4"
-            style={{ borderColor: 'var(--border-hairline)' }}
+            className="mt-6 flex items-center justify-between gap-2 rounded-2xl px-3 py-2"
+            style={{
+              backgroundColor: 'var(--bg-muted)',
+              border: '1px solid var(--border-hairline)',
+            }}
           >
-            <div className="min-w-0 text-xs" style={{ color: 'var(--text-secondary)' }}>
-              <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
-                {post.author}
+            <div className="flex min-w-0 items-center gap-2 text-xs" style={{ color: 'var(--text-secondary)' }}>
+              <span
+                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-bold"
+                style={{ backgroundColor: 'var(--bg-surface)', color: 'var(--text-primary)', border: '1px solid var(--border-hairline)' }}
+              >
+                {authorInitial}
               </span>
-              <span className="mx-1.5" aria-hidden="true">·</span>
-              <span>{timeAgo(post.createdAt)}</span>
+              <div className="min-w-0 truncate">
+                <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                  {post.author}
+                </span>
+                <span className="mx-1.5" aria-hidden="true">·</span>
+                <span>{post.productType === 'game' ? 'Interactive' : readTime}</span>
+              </div>
             </div>
 
-            <div
-              className="flex items-center gap-1"
-              onClick={(e) => e.stopPropagation()}
-            >
+            <div className="flex shrink-0 items-center gap-0.5" onClick={(e) => e.stopPropagation()}>
               <button
                 type="button"
                 onClick={() => onToggleLike(post)}
                 aria-label="Like article"
-                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs font-medium tabular-nums transition-opacity hover:opacity-75"
-                style={{
-                  color: post.isLiked ? 'var(--accent-brand)' : 'var(--text-secondary)',
-                }}
+                className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-full px-2 text-xs font-medium tabular-nums transition-colors hover:bg-black/5 dark:hover:bg-white/5"
+                style={{ color: post.isLiked ? 'var(--accent-brand)' : 'var(--text-secondary)' }}
               >
-                <Heart className={`h-4 w-4 ${post.isLiked ? 'fill-current' : ''}`} />
+                <Heart className={`h-3.5 w-3.5 ${post.isLiked ? 'fill-current' : ''}`} />
                 <span>{formatCount(post.likes)}</span>
               </button>
               <button
                 type="button"
                 onClick={() => onToggleBookmark(post)}
                 aria-label="Bookmark article"
-                className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-md transition-opacity hover:opacity-75"
-                style={{
-                  color: isBookmarked ? 'var(--accent-brand)' : 'var(--text-secondary)',
-                }}
+                className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full transition-colors hover:bg-black/5 dark:hover:bg-white/5"
+                style={{ color: isBookmarked ? 'var(--accent-brand)' : 'var(--text-secondary)' }}
               >
-                <Bookmark className={`h-4 w-4 ${isBookmarked ? 'fill-current' : ''}`} />
+                <Bookmark className={`h-3.5 w-3.5 ${isBookmarked ? 'fill-current' : ''}`} />
               </button>
               <button
                 type="button"
                 onClick={() => onShare(post)}
                 aria-label="Share article"
-                className="inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-md transition-opacity hover:opacity-75"
+                className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full transition-colors hover:bg-black/5 dark:hover:bg-white/5"
                 style={{ color: 'var(--text-secondary)' }}
               >
-                <Share2 className="h-4 w-4" />
+                <Share2 className="h-3.5 w-3.5" />
               </button>
             </div>
           </div>
@@ -160,82 +207,126 @@ export function PostCard({
   return (
     <article
       onClick={() => onOpen(post)}
-      className="group flex cursor-pointer flex-col overflow-hidden rounded-xl border transition-colors"
-      style={{
-        backgroundColor: 'var(--bg-surface)',
-        borderColor: 'var(--border-hairline)',
-      }}
+      className="bento-tile bento-tile-interactive group flex h-full flex-col overflow-hidden"
     >
-      <CoverMedia
-        src={post.coverImage}
-        alt={post.title}
-        title={post.title}
-        category={post.category}
-        thumbnailStyle={post.thumbnailStyle}
-        className="aspect-[4/3] w-full"
-      />
+      {/* Inset Soft Bento Media Frame */}
+      <div className="p-2.5 pb-0">
+        <div
+          className="relative overflow-hidden rounded-[15px]"
+          style={{ border: '1px solid var(--border-hairline)' }}
+        >
+          <CoverMedia
+            src={post.coverImage}
+            alt={post.title}
+            title={post.title}
+            category={post.category}
+            thumbnailStyle={post.thumbnailStyle}
+            className="aspect-[16/10] w-full transition-transform duration-500 ease-out group-hover:scale-[1.04]"
+          />
 
-      <div className="flex flex-1 flex-col justify-between p-5">
-        <div>
-          <div
-            className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            <span className="font-medium" style={{ color: 'var(--accent-brand)' }}>
-              {post.category || 'Post'}
-            </span>
+          {/* Top-left floating product / draft badge */}
+          <div className="pointer-events-none absolute top-2.5 left-2.5 flex items-center gap-1.5">
             {post.productType !== 'article' && (
               <span
-                className="rounded-full border px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide"
-                style={{ borderColor: 'var(--border-hairline)', color: typeMeta.accent }}
+                className="bento-pill backdrop-blur-md"
+                style={{
+                  backgroundColor: typeTint.bg,
+                  color: typeTint.fg,
+                  border: '1px solid var(--border-hairline)',
+                }}
               >
                 {typeMeta.label}
               </span>
             )}
-            <span aria-hidden="true">·</span>
-            <span>{post.productType === 'game' ? 'Interactive' : readTime}</span>
-            {post.price > 0 && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="inline-flex items-center gap-1 font-mono font-medium tabular-nums" style={{ color: 'var(--text-primary)' }}>
-                  {isPaidLocked && <Lock className="h-3 w-3" />}
-                  {post.hasPurchased ? 'Unlocked' : formatPrice(post.price)}
-                </span>
-              </>
-            )}
             {post.status === 'private' && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span>Draft</span>
-              </>
+              <span
+                className="bento-pill backdrop-blur-md"
+                style={{
+                  backgroundColor: 'var(--tint-amber-bg)',
+                  color: 'var(--tint-amber-fg)',
+                }}
+              >
+                Draft
+              </span>
+            )}
+          </div>
+
+          {/* Top-right floating price / unlocked pill */}
+          {post.price > 0 && (
+            <span
+              className="bento-pill pointer-events-none absolute top-2.5 right-2.5 backdrop-blur-md"
+              style={{
+                backgroundColor: post.hasPurchased
+                  ? 'var(--tint-game-bg)'
+                  : 'color-mix(in srgb, var(--bg-surface) 90%, transparent)',
+                color: post.hasPurchased ? 'var(--tint-game-fg)' : 'var(--text-primary)',
+                border: '1px solid var(--border-hairline)',
+              }}
+            >
+              {isPaidLocked ? <Lock className="h-3 w-3" /> : <LockOpen className="h-3 w-3" />}
+              <span className="font-mono tabular-nums">
+                {post.hasPurchased ? 'Unlocked' : formatPrice(post.price)}
+              </span>
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* Card Body */}
+      <div className="flex flex-1 flex-col justify-between p-4 pt-3.5">
+        <div>
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span
+              className="bento-pill"
+              style={{ backgroundColor: catTint.bg, color: catTint.fg }}
+            >
+              {post.category || 'Post'}
+            </span>
+            <span style={{ color: 'var(--text-secondary)' }}>
+              {post.productType === 'game' ? 'Interactive' : readTime}
+            </span>
+            {hasVideo && (
+              <span
+                className="inline-flex items-center gap-1"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                · <PlayCircle className="h-3 w-3" />
+              </span>
             )}
           </div>
 
           <h3
-            className="mt-2.5 font-serif text-xl font-semibold leading-snug tracking-tight text-balance transition-opacity group-hover:opacity-80"
+            className="mt-2.5 font-serif text-[1.125rem] font-bold leading-snug tracking-tight text-balance transition-colors"
             style={{ color: 'var(--text-primary)' }}
           >
             {post.title}
           </h3>
 
           <p
-            className="mt-2.5 line-clamp-3 text-sm leading-relaxed"
+            className="mt-2 line-clamp-2 text-[13px] leading-relaxed"
             style={{ color: 'var(--text-secondary)' }}
           >
             {deck}
           </p>
         </div>
 
+        {/* Bottom tactile strip */}
         <div
-          className="mt-5 flex items-center justify-between border-t pt-3.5"
+          className="mt-4 flex items-center justify-between gap-2 border-t pt-3"
           style={{ borderColor: 'var(--border-hairline)' }}
         >
-          <div className="min-w-0 truncate text-xs" style={{ color: 'var(--text-secondary)' }}>
-            <span className="font-medium" style={{ color: 'var(--text-primary)' }}>
+          <div className="flex min-w-0 items-center gap-2 text-xs" style={{ color: 'var(--text-secondary)' }}>
+            <span
+              className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[9px] font-bold"
+              style={{ backgroundColor: 'var(--bg-muted)', color: 'var(--text-primary)' }}
+            >
+              {authorInitial}
+            </span>
+            <span className="truncate font-medium" style={{ color: 'var(--text-primary)' }}>
               {post.author}
             </span>
-            <span className="mx-1.5" aria-hidden="true">·</span>
-            <span>{timeAgo(post.createdAt)}</span>
+            <span aria-hidden="true">·</span>
+            <span className="shrink-0">{timeAgo(post.createdAt)}</span>
           </div>
 
           <div
@@ -246,7 +337,7 @@ export function PostCard({
               type="button"
               onClick={() => onToggleLike(post)}
               aria-label="Like article"
-              className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-md px-2 text-xs font-medium tabular-nums transition-opacity hover:opacity-75"
+              className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-full px-2 text-xs font-medium tabular-nums transition-colors hover:bg-black/5 dark:hover:bg-white/5"
               style={{
                 color: post.isLiked ? 'var(--accent-brand)' : 'var(--text-secondary)',
               }}
@@ -258,7 +349,7 @@ export function PostCard({
               type="button"
               onClick={() => onToggleBookmark(post)}
               aria-label="Bookmark article"
-              className="inline-flex h-9 w-8 cursor-pointer items-center justify-center rounded-md transition-opacity hover:opacity-75"
+              className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full transition-colors hover:bg-black/5 dark:hover:bg-white/5"
               style={{
                 color: isBookmarked ? 'var(--accent-brand)' : 'var(--text-secondary)',
               }}
@@ -269,7 +360,7 @@ export function PostCard({
               type="button"
               onClick={() => onShare(post)}
               aria-label="Share article"
-              className="inline-flex h-9 w-8 cursor-pointer items-center justify-center rounded-md transition-opacity hover:opacity-75"
+              className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full transition-colors hover:bg-black/5 dark:hover:bg-white/5"
               style={{ color: 'var(--text-secondary)' }}
             >
               <Share2 className="h-3.5 w-3.5" />

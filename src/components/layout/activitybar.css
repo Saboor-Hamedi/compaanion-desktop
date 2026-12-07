@@ -13,14 +13,14 @@
   display: none;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
-  width: var(--activitybar-w, 35px);
+  gap: 3px;
+  width: var(--activitybar-w, 40px);
   height: 100dvh;
-  padding: 8px 4px;
-  /* Visible by default so flyout tooltips can overflow to the right;
-     internal scrolling only kicks in on short windows (below). */
+  padding: 8px 5px;
   overflow: visible;
-  background: color-mix(in srgb, var(--bg-canvas) 72%, var(--bg-surface) 28%);
+  background: color-mix(in srgb, var(--bg-surface) 80%, var(--bg-canvas) 20%);
+  backdrop-filter: saturate(150%) blur(16px);
+  -webkit-backdrop-filter: saturate(150%) blur(16px);
   border-right: 1px solid var(--border-hairline);
 }
 
@@ -65,26 +65,28 @@
   position: relative;
   display: grid;
   place-items: center;
-  width: 27px;
-  height: 27px;
+  width: 29px;
+  height: 29px;
   flex: 0 0 auto;
   border: 1px solid transparent;
-  border-radius: var(--chrome-radius, 5px);
+  border-radius: 9px;
   background: transparent;
   color: var(--text-secondary);
   cursor: pointer;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
   transition:
-    background-color 150ms ease,
-    color 150ms ease,
-    border-color 150ms ease,
-    transform 120ms ease;
+    background-color 160ms ease,
+    color 160ms ease,
+    border-color 160ms ease,
+    box-shadow 160ms ease,
+    transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .activity-btn.is-category {
-  width: 23px;
-  height: 23px;
+  width: 25px;
+  height: 25px;
+  border-radius: 8px;
 }
 
 .activity-avatar {
@@ -92,7 +94,7 @@
   height: 20px;
   border-radius: 9999px;
   object-fit: cover;
-  border: 1px solid var(--border-hairline);
+  border: 1.5px solid var(--border-strong);
 }
 
 .activity-avatar-initial {
@@ -101,9 +103,9 @@
   width: 20px;
   height: 20px;
   border-radius: 9999px;
-  background: var(--accent-brand);
+  background: linear-gradient(135deg, var(--accent-brand), var(--accent-brand-hover));
   color: #ffffff;
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 700;
   line-height: 1;
 }
@@ -125,30 +127,35 @@
 }
 
 .activity-btn[data-active='true'] {
-  border-color: var(--border-hairline);
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  box-shadow: 0 1px 2px color-mix(in srgb, var(--text-primary) 6%, transparent);
+  border-color: color-mix(in srgb, var(--accent-brand) 22%, var(--border-hairline));
+  background: var(--tint-accent-bg);
+  color: var(--accent-brand);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
 }
 
-/* Active indicator rail, flush with the bar's left edge
-   (button is inset 4px: (35 - 27) / 2). */
 .activity-btn[data-active='true']::before {
   content: '';
   position: absolute;
   top: 50%;
-  left: -4px;
+  left: -6px;
   width: 3px;
   height: 16px;
-  border-radius: 0 3px 3px 0;
+  border-radius: 0 4px 4px 0;
   background: var(--accent-brand);
   transform: translateY(-50%);
 }
 
+.activity-btn[data-active='true'].is-category {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+  box-shadow: 0 2px 6px -2px rgba(0, 0, 0, 0.12);
+}
+
 .activity-btn[data-active='true'].is-category::before {
-  height: 12px;
-  background: var(--accent-ink);
-  opacity: 0.55;
+  height: 10px;
+  background: var(--text-primary);
+  opacity: 0.45;
 }
 
 .activity-icon {
@@ -165,10 +172,10 @@
 .activity-tooltip {
   position: absolute;
   top: 50%;
-  left: calc(100% + 8px);
+  left: calc(100% + 10px);
   z-index: 60;
-  padding: 4px 8px;
-  border-radius: var(--chrome-radius, 5px);
+  padding: 5px 10px;
+  border-radius: 999px;
   background: var(--text-primary);
   color: var(--bg-canvas);
   font-size: 11px;
@@ -179,11 +186,11 @@
   opacity: 0;
   visibility: hidden;
   transform: translateY(-50%) translateX(-4px);
-  box-shadow: 0 6px 18px color-mix(in srgb, #000 24%, transparent);
+  box-shadow: 0 8px 22px -6px color-mix(in srgb, #000 32%, transparent);
   transition:
-    opacity 120ms ease,
-    transform 120ms ease,
-    visibility 120ms ease;
+    opacity 130ms ease,
+    transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    visibility 130ms ease;
 }
 
 .activity-btn:hover .activity-tooltip,

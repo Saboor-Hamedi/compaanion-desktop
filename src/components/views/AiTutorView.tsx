@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, ArrowUpRight, Copy, Loader2, RotateCcw, Sparkles } from 'lucide-react';
+import { ArrowDown, ArrowLeft, ArrowUp, ArrowUpRight, Copy, Loader2, RotateCcw, Sparkles } from 'lucide-react';
 import { useNotifications } from '../../context/NotificationContext.tsx';
 import { api } from '../../services/api.ts';
 import type { AIMode, AIRecommendation } from '../../types/index.ts';
@@ -34,6 +34,7 @@ const STARTER_PROMPTS = [
 
 interface AiTutorViewProps {
   onOpenPostById: (postId: string) => void;
+  onBack?: () => void;
 }
 
 /**
@@ -51,7 +52,7 @@ interface AiTutorViewProps {
  * - The textarea auto-grows upward from the pinned bar up to 160px, then
  *   scrolls internally. Enter sends, Shift+Enter inserts a newline.
  */
-export function AiTutorView({ onOpenPostById }: AiTutorViewProps) {
+export function AiTutorView({ onOpenPostById, onBack }: AiTutorViewProps) {
   const { notify } = useNotifications();
   const [mode, setMode] = useState<AIMode>('ask');
   const [input, setInput] = useState('');
@@ -166,19 +167,46 @@ export function AiTutorView({ onOpenPostById }: AiTutorViewProps) {
   const canSend = Boolean(input.trim()) && !sending;
 
   return (
-    <div className="sticky top-[var(--titlebar-h)] flex h-[calc(100dvh-var(--titlebar-h))] flex-col overflow-hidden max-md:h-[calc(100dvh-var(--titlebar-h)-88px)]">
-      {/* Header */}
-      <header className="mx-auto flex w-full max-w-3xl shrink-0 items-center justify-between gap-4 px-4 pt-5 pb-3 sm:px-6">
-        <div className="min-w-0">
-          <h1
-            className="truncate font-serif text-xl font-semibold tracking-tight sm:text-2xl"
-            style={{ color: 'var(--text-primary)' }}
-          >
-            Companion AI
-          </h1>
-          <p className="mt-0.5 hidden text-xs sm:block" style={{ color: 'var(--text-secondary)' }}>
-            Grounded in your Companion archive — ask, summarize, explain, or quiz.
-          </p>
+    <div className="sticky top-[var(--titlebar-h)] flex h-[calc(100dvh-var(--titlebar-h))] flex-col overflow-hidden">
+      {/* Companion AI Studio Header */}
+      <header
+        className="mx-auto flex w-full max-w-3xl shrink-0 items-center justify-between gap-3 border-b px-4 py-3 sm:px-6"
+        style={{ borderColor: 'var(--border-hairline)' }}
+      >
+        <div className="flex min-w-0 items-center gap-2.5">
+          {onBack && (
+            <button
+              type="button"
+              onClick={onBack}
+              aria-label="Back to Feed"
+              className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full border transition-colors hover:bg-[var(--bg-muted)] md:hidden"
+              style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-primary)' }}
+            >
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+            </button>
+          )}
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h1
+                className="truncate font-serif text-lg font-semibold tracking-tight sm:text-xl"
+                style={{ color: 'var(--text-primary)' }}
+              >
+                Companion AI
+              </h1>
+              <span
+                className="bento-pill hidden font-mono text-[10px] sm:inline-flex"
+                style={{
+                  backgroundColor: 'var(--tint-lesson-bg)',
+                  color: 'var(--tint-lesson-fg)',
+                }}
+              >
+                DeepSeek · Archive RAG
+              </span>
+            </div>
+            <p className="mt-0.5 hidden text-xs sm:block" style={{ color: 'var(--text-secondary)' }}>
+              Grounded in your Companion archive — ask, summarize, explain, or quiz.
+            </p>
+          </div>
         </div>
 
         {turns.length > 0 && (
@@ -210,13 +238,13 @@ export function AiTutorView({ onOpenPostById }: AiTutorViewProps) {
           {turns.length === 0 ? (
             <div className="mx-auto flex h-full w-full max-w-3xl flex-col items-center justify-center px-4 py-8 sm:px-6">
               <span
-                className="grid h-11 w-11 place-items-center rounded-full"
-                style={{ backgroundColor: 'var(--bg-muted)', color: 'var(--accent-brand)' }}
+                className="grid h-12 w-12 place-items-center rounded-2xl"
+                style={{ backgroundColor: 'var(--tint-rose-bg)', color: 'var(--tint-rose-fg)' }}
               >
                 <Sparkles className="h-5 w-5" aria-hidden="true" />
               </span>
               <h2
-                className="mt-4 text-center font-serif text-2xl font-semibold tracking-tight text-balance sm:text-3xl"
+                className="mt-4 text-center font-serif text-2xl font-bold tracking-tight text-balance sm:text-3xl"
                 style={{ color: 'var(--text-primary)' }}
               >
                 How can I help you study?
@@ -227,18 +255,14 @@ export function AiTutorView({ onOpenPostById }: AiTutorViewProps) {
               >
                 Choose a starting prompt or type your own question below.
               </p>
-              <div className="mt-6 grid w-full grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div className="mt-6 grid w-full grid-cols-1 gap-3 sm:grid-cols-2">
                 {STARTER_PROMPTS.map((prompt) => (
                   <button
                     key={prompt}
                     type="button"
                     onClick={() => sendMessage(prompt)}
-                    className="cursor-pointer rounded-[5px] border p-3.5 text-left text-sm leading-snug transition-colors hover:bg-[var(--bg-muted)]"
-                    style={{
-                      backgroundColor: 'var(--bg-surface)',
-                      borderColor: 'var(--border-hairline)',
-                      color: 'var(--text-primary)',
-                    }}
+                    className="bento-tile bento-tile-interactive p-4 text-left text-sm leading-snug"
+                    style={{ color: 'var(--text-primary)' }}
                   >
                     {prompt}
                   </button>
@@ -259,8 +283,8 @@ export function AiTutorView({ onOpenPostById }: AiTutorViewProps) {
                     </div>
                   </div>
 
-                  {/* Assistant turn: plain, full-width */}
-                  <div>
+                  {/* Assistant turn: crisp Soft Bento tile */}
+                  <div className="bento-tile p-5 sm:p-6">
                     <div className="flex items-center gap-2 text-xs">
                       <Sparkles
                         className="h-3.5 w-3.5 shrink-0"
@@ -325,11 +349,7 @@ export function AiTutorView({ onOpenPostById }: AiTutorViewProps) {
                                     key={rec.id}
                                     type="button"
                                     onClick={() => onOpenPostById(rec.id)}
-                                    className="flex cursor-pointer items-start justify-between gap-3 rounded-[5px] border p-3.5 text-left transition-colors hover:bg-[var(--bg-muted)]"
-                                    style={{
-                                      backgroundColor: 'var(--bg-surface)',
-                                      borderColor: 'var(--border-hairline)',
-                                    }}
+                                    className="bento-well flex cursor-pointer items-start justify-between gap-3 p-3.5 text-left transition-all hover:opacity-90"
                                   >
                                     <div className="min-w-0">
                                       <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
@@ -399,90 +419,103 @@ export function AiTutorView({ onOpenPostById }: AiTutorViewProps) {
         )}
       </div>
 
-      {/* Pinned bottom composer — never moves (Gemini-style pill) */}
+      {/* Pinned bottom composer — bespoke Companion Studio card (no mobile dock collision) */}
       <div
-        className="mx-auto w-full max-w-3xl shrink-0 px-4 sm:px-6"
-        style={{ paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))' }}
+        className="mx-auto w-full max-w-3xl shrink-0 px-3 pt-2 sm:px-6"
+        style={{ paddingBottom: 'calc(12px + env(safe-area-inset-bottom, 0px))' }}
       >
-        {/* Mode selector */}
-        <div
-          className="-mx-1 flex items-center gap-1.5 overflow-x-auto px-1 pt-2 pb-2.5"
-          role="group"
-          aria-label="Companion AI mode"
-        >
-          {TUTOR_MODES.map((m) => {
-            const active = mode === m.id;
-            return (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => {
-                  setMode(m.id);
-                  textareaRef.current?.focus();
-                }}
-                aria-pressed={active}
-                className="shrink-0 cursor-pointer rounded-full px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors"
-                style={{
-                  backgroundColor: active ? 'var(--accent-ink)' : 'var(--bg-surface)',
-                  color: active ? 'var(--text-inverse)' : 'var(--text-secondary)',
-                  border: active
-                    ? '1px solid transparent'
-                    : '1px solid var(--border-hairline)',
-                }}
-              >
-                {m.label}
-              </button>
-            );
-          })}
-        </div>
-
         <form
           onSubmit={(e) => {
             e.preventDefault();
             sendMessage();
           }}
-          className="flex items-end gap-2 rounded-[26px] border px-2.5 py-2 shadow-[0_4px_24px_-12px_rgba(0,0,0,0.35)] transition-colors focus-within:border-[var(--accent-brand)]"
+          className="overflow-hidden rounded-2xl border shadow-[0_6px_28px_-14px_rgba(0,0,0,0.28)] transition-colors focus-within:border-[var(--accent-brand)]"
           style={{
             backgroundColor: 'var(--bg-surface)',
             borderColor: 'var(--border-hairline)',
           }}
         >
-          <textarea
-            ref={textareaRef}
-            rows={1}
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey) {
-                e.preventDefault();
-                sendMessage();
-              }
-            }}
-            placeholder={activeModeConfig.placeholder}
-            aria-label="Message Companion AI"
-            className="max-h-[160px] min-w-0 flex-1 resize-none bg-transparent px-2.5 py-[7px] text-sm leading-6 outline-none"
-            style={{ color: 'var(--text-primary)' }}
-          />
-          <button
-            type="submit"
-            disabled={!canSend}
-            aria-label={sending ? 'Companion AI is thinking' : 'Send message'}
-            className="grid h-9 w-9 shrink-0 cursor-pointer place-items-center rounded-full transition-all disabled:cursor-not-allowed disabled:opacity-40 enabled:hover:scale-105"
+          {/* Integrated mode strip */}
+          <div
+            className="flex items-center justify-between gap-2 border-b px-3 py-1.5"
             style={{
-              backgroundColor: canSend ? 'var(--accent-brand)' : 'var(--bg-muted)',
-              color: canSend ? '#ffffff' : 'var(--text-secondary)',
+              borderColor: 'var(--border-hairline)',
+              backgroundColor: 'color-mix(in srgb, var(--bg-canvas) 65%, var(--bg-surface))',
             }}
           >
-            {sending ? (
-              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-            ) : (
-              <ArrowUp className="h-4 w-4" strokeWidth={2.5} aria-hidden="true" />
-            )}
-          </button>
+            <div
+              className="flex items-center gap-1 overflow-x-auto"
+              role="group"
+              aria-label="Companion AI mode"
+            >
+              {TUTOR_MODES.map((m) => {
+                const active = mode === m.id;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => {
+                      setMode(m.id);
+                      textareaRef.current?.focus();
+                    }}
+                    aria-pressed={active}
+                    className="shrink-0 cursor-pointer rounded-full px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap transition-colors"
+                    style={{
+                      backgroundColor: active ? 'var(--accent-ink)' : 'transparent',
+                      color: active ? 'var(--text-inverse)' : 'var(--text-secondary)',
+                    }}
+                  >
+                    {m.label}
+                  </button>
+                );
+              })}
+            </div>
+            <span
+              className="hidden shrink-0 font-mono text-[10px] sm:inline"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              Enter to send
+            </span>
+          </div>
+
+          <div className="flex items-end gap-2 px-2.5 py-2">
+            <textarea
+              ref={textareaRef}
+              rows={1}
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  sendMessage();
+                }
+              }}
+              placeholder={activeModeConfig.placeholder}
+              aria-label="Message Companion AI"
+              className="max-h-[160px] min-w-0 flex-1 resize-none bg-transparent px-2 py-1.5 text-sm leading-6 outline-none"
+              style={{ color: 'var(--text-primary)' }}
+            />
+            <button
+              type="submit"
+              disabled={!canSend}
+              aria-label={sending ? 'Companion AI is thinking' : 'Send message'}
+              className="grid h-9 w-9 shrink-0 cursor-pointer place-items-center rounded-full transition-all disabled:cursor-not-allowed disabled:opacity-40 enabled:hover:scale-105"
+              style={{
+                backgroundColor: canSend ? 'var(--accent-brand)' : 'var(--bg-muted)',
+                color: canSend ? '#ffffff' : 'var(--text-secondary)',
+              }}
+            >
+              {sending ? (
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <ArrowUp className="h-4 w-4" strokeWidth={2.5} aria-hidden="true" />
+              )}
+            </button>
+          </div>
         </form>
 
         <p
-          className="pt-2.5 text-center text-[11px]"
+          className="pt-2 text-center text-[11px]"
           style={{ color: 'var(--text-secondary)' }}
         >
           Companion AI can make mistakes. Verify important details before relying on them.

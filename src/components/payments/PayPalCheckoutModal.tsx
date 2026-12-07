@@ -1,10 +1,10 @@
-import React, { useState } from 'react';
-import { CheckCircle2, ExternalLink, Lock, ShieldCheck, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { CheckCircle2, ExternalLink, Lock, QrCode, ShieldCheck, Tag, X } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.tsx';
 import { useNotifications } from '../../context/NotificationContext.tsx';
 import { api } from '../../services/api.ts';
 import { isTauriRuntime, openExternalLink } from '../../services/desktop.ts';
-import type { Post } from '../../types/index.ts';
+import type { CouponValidationResult, Post } from '../../types/index.ts';
 import { formatPrice } from '../../utils/format.ts';
 
 interface PayPalCheckoutModalProps {
@@ -27,19 +27,52 @@ export function PayPalCheckoutModal({
 
   const [payerName, setPayerName] = useState(user?.fullName || '');
   const [payerEmail, setPayerEmail] = useState(user?.email || '');
+  const [couponInput, setCouponInput] = useState('');
+  const [appliedCoupon, setAppliedCoupon] = useState<CouponValidationResult | null>(null);
+  const [validatingCoupon, setValidatingCoupon] = useState(false);
+
   const [step, setStep] = useState<'form' | 'authorize' | 'success'>('form');
   const [orderId, setOrderId] = useState('');
   const [approvalUrl, setApprovalUrl] = useState<string | null>(null);
+  const [qrCodeDataUrl, setQrCodeDataUrl] = useState<string | null>(null);
   const [orderMode, setOrderMode] = useState<'live' | 'sandbox' | 'preview'>('preview');
+  const [chargedAmount, setChargedAmount] = useState<number>(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
+  // Auto-poll every 4s while the QR code is shown so phone-scanned payments unlock automatically
+  useEffect(() => {
+    if (!open || !post || step !== 'authorize' || orderMode === 'preview') return;
+    let active = true;
+    const timer = setInterval(() => {
+      api
+        .checkPayPalOrderStatus(post.id)
+        .then((res) => {
+          if (active && res.unlocked) {
+            setStep('success');
+            onUnlocked(post.id);
+            notify('Purchase unlocked', `Payment received for "${post.title}".`, 'success');
+          }
+        })
+        .catch(() => {});
+    }, 4000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [open, post, step, orderMode, onUnlocked, notify]);
+
   if (!open || !post) return null;
+
+  const displayPrice = appliedCoupon?.valid ? appliedCoupon.finalPrice : post.price;
 
   const resetAndClose = () => {
     setStep('form');
     setOrderId('');
     setApprovalUrl(null);
+    setQrCodeDataUrl(null);
+    setCouponInput('');
+    setAppliedCoupon(null);
     setError('');
     setLoading(false);
     onClose();
@@ -103,6 +136,27 @@ export function PayPalCheckoutModal({
     );
   }
 
+  const handleApplyCoupon = async () => {
+    if (!couponInput.trim()) return;
+    setValidatingCoupon(true);
+    setError('');
+    try {
+      const res = await api.validateCoupon(post.id, couponInput.trim());
+      if (res.valid) {
+        setAppliedCoupon(res);
+        notify('Promo code applied', `${res.discountPercent}% off with ${res.code}.`, 'success');
+      } else {
+        setAppliedCoupon(null);
+        setError(res.reason || 'Invalid promo code.');
+      }
+    } catch (err) {
+      setAppliedCoupon(null);
+      setError(err instanceof Error ? err.message : 'Unable to validate promo code.');
+    } finally {
+      setValidatingCoupon(false);
+    }
+  };
+
   const handleCreateOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanName = (payerName || user.fullName).trim();
@@ -119,9 +173,20 @@ export function PayPalCheckoutModal({
         postId: post.id,
         payerName: cleanName,
         payerEmail: cleanEmail,
+        couponCode: appliedCoupon?.valid ? appliedCoupon.code : undefined,
       });
       setOrderId(res.orderId);
+      setChargedAmount(res.amount);
+
+      if (res.unlockedFree) {
+        setStep('success');
+        onUnlocked(post.id);
+        notify('Unlocked with promo code', `You now have full access to "${post.title}".`, 'success');
+        return;
+      }
+
       setApprovalUrl(res.approvalUrl);
+      setQrCodeDataUrl(res.qrCodeDataUrl);
       setOrderMode(res.mode);
       setStep('authorize');
     } catch (err) {
@@ -167,17 +232,13 @@ export function PayPalCheckoutModal({
       onClick={resetAndClose}
     >
       <div
-        className="w-full max-w-lg rounded-xl border p-6 shadow-xl"
-        style={{
-          backgroundColor: 'var(--bg-surface)',
-          borderColor: 'var(--border-hairline)',
-        }}
+        className="bento-tile max-h-[92vh] w-full max-w-lg overflow-y-auto p-6 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b pb-4" style={{ borderColor: 'var(--border-hairline)' }}>
           <div className="flex items-center gap-2.5">
             <span
-              className="rounded px-2.5 py-1 text-xs font-bold tracking-wide text-white"
+              className="rounded-full px-3 py-1 text-xs font-bold tracking-wide text-white"
               style={{ backgroundColor: 'var(--paypal-blue)' }}
             >
               PayPal
@@ -187,7 +248,7 @@ export function PayPalCheckoutModal({
               className="text-sm font-semibold"
               style={{ color: 'var(--text-primary)' }}
             >
-              Secure Article Checkout
+              Secure Checkout · QR &amp; Web
             </h3>
           </div>
           <button
@@ -221,53 +282,105 @@ export function PayPalCheckoutModal({
             </p>
           </div>
           <div className="shrink-0 text-right">
+            {appliedCoupon?.valid && (
+              <p className="font-mono text-xs line-through opacity-60" style={{ color: 'var(--text-secondary)' }}>
+                {formatPrice(post.price)}
+              </p>
+            )}
             <p className="font-mono text-xl font-semibold tabular-nums" style={{ color: 'var(--text-primary)' }}>
-              {formatPrice(post.price)}
+              {formatPrice(step === 'authorize' || step === 'success' ? chargedAmount : displayPrice)}
             </p>
             <p className="font-mono text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-              USD one-time
+              {appliedCoupon?.valid ? `${appliedCoupon.discountPercent}% off · ${appliedCoupon.code}` : 'USD one-time'}
             </p>
           </div>
         </div>
 
         {step === 'form' && (
           <form onSubmit={handleCreateOrder} className="mt-5 space-y-4">
-            <div>
-              <label className="block text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                Full Name
-              </label>
-              <input
-                type="text"
-                required
-                value={payerName}
-                onChange={(e) => setPayerName(e.target.value)}
-                placeholder="Your full name"
-                className="mt-1.5 w-full rounded-md border px-3.5 py-2.5 text-sm outline-none focus:ring-2"
-                style={{
-                  backgroundColor: 'var(--bg-canvas)',
-                  borderColor: 'var(--border-hairline)',
-                  color: 'var(--text-primary)',
-                }}
-              />
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="block text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                  Full Name
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={payerName}
+                  onChange={(e) => setPayerName(e.target.value)}
+                  placeholder="Your full name"
+                  className="mt-1.5 w-full rounded-md border px-3 py-2 text-sm outline-none focus:ring-2"
+                  style={{
+                    backgroundColor: 'var(--bg-canvas)',
+                    borderColor: 'var(--border-hairline)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                  PayPal Email
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={payerEmail}
+                  onChange={(e) => setPayerEmail(e.target.value)}
+                  placeholder="you@example.com"
+                  className="mt-1.5 w-full rounded-md border px-3 py-2 text-sm outline-none focus:ring-2"
+                  style={{
+                    backgroundColor: 'var(--bg-canvas)',
+                    borderColor: 'var(--border-hairline)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+              </div>
             </div>
 
+            {/* Promo code */}
             <div>
-              <label className="block text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                PayPal Email
+              <label className="flex items-center gap-1.5 text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                <Tag className="h-3.5 w-3.5" />
+                <span>Promo code (optional)</span>
               </label>
-              <input
-                type="email"
-                required
-                value={payerEmail}
-                onChange={(e) => setPayerEmail(e.target.value)}
-                placeholder="you@example.com"
-                className="mt-1.5 w-full rounded-md border px-3.5 py-2.5 text-sm outline-none focus:ring-2"
-                style={{
-                  backgroundColor: 'var(--bg-canvas)',
-                  borderColor: 'var(--border-hairline)',
-                  color: 'var(--text-primary)',
-                }}
-              />
+              <div className="mt-1.5 flex gap-2">
+                <input
+                  type="text"
+                  value={couponInput}
+                  onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
+                  placeholder="e.g. LAUNCH50"
+                  className="flex-1 rounded-md border px-3 py-2 font-mono text-xs uppercase outline-none"
+                  style={{
+                    backgroundColor: 'var(--bg-canvas)',
+                    borderColor: 'var(--border-hairline)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+                {appliedCoupon?.valid ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAppliedCoupon(null);
+                      setCouponInput('');
+                    }}
+                    className="cursor-pointer rounded-md border px-3 py-2 text-xs font-semibold"
+                    style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-secondary)' }}
+                  >
+                    Remove
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void handleApplyCoupon()}
+                    disabled={validatingCoupon || !couponInput.trim()}
+                    className="cursor-pointer rounded-md border px-3.5 py-2 text-xs font-semibold disabled:opacity-50"
+                    style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-primary)' }}
+                  >
+                    {validatingCoupon ? 'Checking…' : 'Apply'}
+                  </button>
+                )}
+              </div>
             </div>
 
             {error && (
@@ -280,10 +393,10 @@ export function PayPalCheckoutModal({
               <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" />
               <p>
                 {systemStatus?.paypalMode === 'live'
-                  ? 'Live PayPal REST v2 verification enabled. Your payment is verified server-side and recorded in your account.'
+                  ? 'Live PayPal REST v2 + QR Scan-to-Pay enabled. Payment is verified server-side and recorded in your account.'
                   : systemStatus?.paypalMode === 'sandbox'
-                  ? 'PayPal Sandbox mode enabled. Authorize the order in PayPal Sandbox, then verify to unlock.'
-                  : `Preview PayPal Checkout active (handle: paypal.me/${systemStatus?.paypalMeHandle || 'saboor10'}). Add PAYPAL_CLIENT_ID & PAYPAL_CLIENT_SECRET in server environment for live billing.`}
+                  ? 'PayPal Sandbox mode enabled. Scan the QR code with your phone or open PayPal Sandbox to approve, then verify.'
+                  : `Preview Sandbox active (handle: paypal.me/${systemStatus?.paypalMeHandle || 'saboor10'}). Add live PayPal keys in .env when ready for real billing.`}
               </p>
             </div>
 
@@ -294,7 +407,13 @@ export function PayPalCheckoutModal({
               style={{ backgroundColor: 'var(--paypal-blue)' }}
             >
               <Lock className="h-4 w-4" />
-              <span>{loading ? 'Creating PayPal Order…' : `Continue to PayPal (${formatPrice(post.price)})`}</span>
+              <span>
+                {loading
+                  ? 'Creating Order…'
+                  : displayPrice <= 0
+                  ? 'Unlock Free with Promo Code'
+                  : `Continue to PayPal & QR (${formatPrice(displayPrice)})`}
+              </span>
             </button>
           </form>
         )}
@@ -308,14 +427,43 @@ export function PayPalCheckoutModal({
                 borderColor: 'var(--border-hairline)',
               }}
             >
-              <p className="font-mono text-xs tabular-nums" style={{ color: 'var(--text-secondary)' }}>
-                Order ID: {orderId}
-              </p>
-              <p className="mt-2 leading-relaxed" style={{ color: 'var(--text-primary)' }}>
+              <div className="flex items-center justify-between gap-2">
+                <p className="font-mono text-xs tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                  Order ID: {orderId}
+                </p>
+                <span
+                  className="rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase"
+                  style={{ borderColor: 'var(--border-hairline)', color: 'var(--paypal-blue)' }}
+                >
+                  {orderMode}
+                </span>
+              </div>
+
+              {qrCodeDataUrl && (
+                <div className="mt-4 flex flex-col items-center rounded-lg border bg-white p-4 text-center" style={{ borderColor: 'var(--border-hairline)' }}>
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+                    <QrCode className="h-4 w-4" style={{ color: '#003087' }} />
+                    <span>Scan with your phone to pay via PayPal</span>
+                  </div>
+                  <img
+                    src={qrCodeDataUrl}
+                    alt="PayPal Checkout QR Code"
+                    className="mt-2.5 h-44 w-44 rounded-md"
+                  />
+                  <p className="mt-2 text-[11px] text-slate-500">
+                    {orderMode === 'preview'
+                      ? 'Preview QR links to your PayPal.me handle. Live/Sandbox keys automatically generate live order QR codes.'
+                      : 'Open your phone camera or PayPal app to scan & approve — unlocks automatically.'}
+                  </p>
+                </div>
+              )}
+
+              <p className="mt-3 text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
                 {approvalUrl
-                  ? 'Step 1: Open the secure PayPal authorization page below and approve your payment. Step 2: Return here and click Verify & Unlock.'
-                  : 'Your checkout order has been issued by the server in Preview Sandbox mode. Click below to capture and record the transaction in your library.'}
+                  ? 'Or approve directly in your browser below, then click Verify & Unlock.'
+                  : 'Preview mode active: click Confirm Preview Payment below to test the full unlock flow.'}
               </p>
+
               {approvalUrl && (
                 <a
                   href={approvalUrl}
@@ -327,10 +475,10 @@ export function PayPalCheckoutModal({
                       void openExternalLink(approvalUrl);
                     }
                   }}
-                  className="mt-3 inline-flex items-center gap-1.5 text-xs font-semibold underline underline-offset-4"
+                  className="mt-2.5 inline-flex items-center gap-1.5 text-xs font-semibold underline underline-offset-4"
                   style={{ color: 'var(--paypal-blue)' }}
                 >
-                  <span>Open PayPal Checkout</span>
+                  <span>Open PayPal Checkout in Browser</span>
                   <ExternalLink className="h-3.5 w-3.5" />
                 </a>
               )}
@@ -376,10 +524,10 @@ export function PayPalCheckoutModal({
           <div className="mt-6 flex flex-col items-center py-4 text-center">
             <CheckCircle2 className="h-12 w-12" style={{ color: 'var(--status-success)' }} />
             <h4 className="mt-3 font-serif text-xl font-semibold" style={{ color: 'var(--text-primary)' }}>
-              Edition Unlocked
+              Product Unlocked
             </h4>
             <p className="mt-1.5 max-w-sm text-sm" style={{ color: 'var(--text-secondary)' }}>
-              Your PayPal order <span className="font-mono">{orderId}</span> has been captured and verified. Enjoy uninterrupted reading.
+              Order <span className="font-mono">{orderId}</span> has been verified. Enjoy permanent access across all your devices.
             </p>
             <button
               type="button"
@@ -387,7 +535,7 @@ export function PayPalCheckoutModal({
               className="mt-6 cursor-pointer rounded-md px-5 py-2.5 text-xs font-semibold"
               style={{ backgroundColor: 'var(--accent-ink)', color: 'var(--text-inverse)' }}
             >
-              Read Full Article
+              Open Full Product
             </button>
           </div>
         )}

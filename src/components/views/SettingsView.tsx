@@ -30,7 +30,9 @@ import type {
 import { formatCount, formatPrice, timeAgo } from '../../utils/format.ts';
 import { isAdmin, ROLE_META } from '../../utils/roles.ts';
 import { ConfirmModal } from '../ui/ConfirmModal.tsx';
+import { BentoSelect } from '../ui/BentoSelect.tsx';
 import { PasswordInput } from '../ui/PasswordInput.tsx';
+import { AdminCouponsPanel } from '../settings/AdminCouponsPanel.tsx';
 
 export type SettingsTab =
   | 'appearance'
@@ -116,6 +118,7 @@ export function SettingsView({
   // Personal info state
   const [fullName, setFullName] = useState(user?.fullName || '');
   const [avatarUrl, setAvatarUrl] = useState(user?.avatarUrl || '');
+  const [showAvatarUrlInput, setShowAvatarUrlInput] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
 
   // Password state
@@ -319,20 +322,28 @@ export function SettingsView({
   ];
 
   return (
-    <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8 lg:py-10">
-      <header className="border-b pb-6" style={{ borderColor: 'var(--border-hairline)' }}>
-        <h1 className="font-serif text-3xl font-semibold tracking-tight sm:text-4xl" style={{ color: 'var(--text-primary)' }}>
-          Settings &amp; Administration
-        </h1>
-        <p className="mt-2 text-sm" style={{ color: 'var(--text-secondary)' }}>
-          Customize your reading atmosphere, manage account credentials, and oversee platform permissions.
-        </p>
+    <div className="mx-auto max-w-5xl px-4 py-6 sm:px-6 lg:py-8">
+      <header className="bento-tile flex flex-col justify-between gap-2 px-5 py-4 sm:flex-row sm:items-center sm:px-6">
+        <div>
+          <h1 className="font-serif text-xl font-bold tracking-tight sm:text-2xl" style={{ color: 'var(--text-primary)' }}>
+            Settings
+          </h1>
+          <p className="mt-0.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
+            Theme, profile, security, and store controls.
+          </p>
+        </div>
+        <span
+          className="bento-pill self-start sm:self-auto"
+          style={{ backgroundColor: 'var(--tint-article-bg)', color: 'var(--tint-article-fg)' }}
+        >
+          Companion Atelier
+        </span>
       </header>
 
-      <div className="mt-8 grid grid-cols-1 gap-8 lg:grid-cols-12">
-        {/* Left Navigation Rail */}
-        <aside className="lg:col-span-3">
-          <nav aria-label="Settings sections" className="space-y-1">
+      <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start">
+        {/* Left Navigation Rail — tightly paired & pinned while right-side panels scroll */}
+        <aside className="lg:sticky lg:top-4 lg:col-span-3 lg:self-start">
+          <nav aria-label="Settings sections" className="bento-tile space-y-0.5 p-1.5">
             {navItems
               .filter((item) => !item.adminOnly || userIsAdmin)
               .map((item) => {
@@ -343,13 +354,10 @@ export function SettingsView({
                     key={item.id}
                     type="button"
                     onClick={() => setActiveTab(item.id)}
-                    className="flex w-full cursor-pointer items-center gap-3 rounded-lg px-3.5 py-2.5 text-left text-sm font-medium transition-colors"
+                    className="flex w-full cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13px] font-semibold transition-all"
                     style={{
-                      backgroundColor: active ? 'var(--bg-surface)' : 'transparent',
-                      color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
-                      border: active
-                        ? '1px solid var(--border-hairline)'
-                        : '1px solid transparent',
+                      backgroundColor: active ? 'var(--tint-accent-bg)' : 'transparent',
+                      color: active ? 'var(--accent-brand)' : 'var(--text-secondary)',
                     }}
                   >
                     <Icon className="h-4 w-4 shrink-0" />
@@ -365,13 +373,7 @@ export function SettingsView({
           {/* 1. APPEARANCE & READING */}
           {activeTab === 'appearance' && (
             <div className="space-y-6">
-              <section
-                className="rounded-xl border p-6"
-                style={{
-                  backgroundColor: 'var(--bg-surface)',
-                  borderColor: 'var(--border-hairline)',
-                }}
-              >
+              <section className="bento-tile p-6">
                 <h2 className="font-serif text-xl font-semibold" style={{ color: 'var(--text-primary)' }}>
                   Reading Theme
                 </h2>
@@ -483,7 +485,7 @@ export function SettingsView({
               </section>
 
               <section
-                className="divide-y rounded-xl border px-6 py-2"
+                className="bento-tile divide-y px-6 py-2"
                 style={{
                   backgroundColor: 'var(--bg-surface)',
                   borderColor: 'var(--border-hairline)',
@@ -520,7 +522,7 @@ export function SettingsView({
           {/* 2. PERSONAL INFORMATION */}
           {activeTab === 'personal' && (
             <section
-              className="rounded-xl border p-6"
+              className="bento-tile p-6"
               style={{
                 backgroundColor: 'var(--bg-surface)',
                 borderColor: 'var(--border-hairline)',
@@ -619,21 +621,23 @@ export function SettingsView({
                   </div>
 
                   <div>
-                    <label className="block text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                      Avatar Image URL (optional)
-                    </label>
-                    <input
-                      type="text"
-                      value={avatarUrl}
-                      onChange={(e) => setAvatarUrl(e.target.value)}
-                      placeholder="https://..."
-                      className="mt-1.5 w-full max-w-md rounded-md border px-3.5 py-2.5 text-sm outline-none"
-                      style={{
-                        backgroundColor: 'var(--bg-canvas)',
-                        borderColor: 'var(--border-hairline)',
-                        color: 'var(--text-primary)',
-                      }}
-                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowAvatarUrlInput((v) => !v)}
+                      className="cursor-pointer text-xs font-semibold hover:underline"
+                      style={{ color: 'var(--accent-brand)' }}
+                    >
+                      {showAvatarUrlInput ? 'Hide avatar URL field' : 'Or paste an image URL'}
+                    </button>
+                    {showAvatarUrlInput && (
+                      <input
+                        type="url"
+                        value={avatarUrl.startsWith('data:') ? '' : avatarUrl}
+                        onChange={(e) => setAvatarUrl(e.target.value)}
+                        placeholder="https://example.com/avatar.jpg"
+                        className="bento-input mt-2 block w-full max-w-md px-3.5 py-2 text-xs"
+                      />
+                    )}
                   </div>
 
                   <div className="text-xs" style={{ color: 'var(--text-secondary)' }}>
@@ -660,7 +664,7 @@ export function SettingsView({
           {activeTab === 'security' && (
             <div className="space-y-6">
               <section
-                className="rounded-xl border p-6"
+                className="bento-tile p-6"
                 style={{
                   backgroundColor: 'var(--bg-surface)',
                   borderColor: 'var(--border-hairline)',
@@ -793,7 +797,7 @@ export function SettingsView({
 
               {user && (
                 <section
-                  className="rounded-xl border p-6"
+                  className="bento-tile p-6"
                   style={{
                     backgroundColor: 'var(--bg-surface)',
                     borderColor: 'var(--border-hairline)',
@@ -825,7 +829,7 @@ export function SettingsView({
           {/* 4. ADMIN MANAGE USERS */}
           {activeTab === 'users' && userIsAdmin && (
             <section
-              className="rounded-xl border p-6"
+              className="bento-tile p-6"
               style={{
                 backgroundColor: 'var(--bg-surface)',
                 borderColor: 'var(--border-hairline)',
@@ -912,24 +916,20 @@ export function SettingsView({
                               {timeAgo(member.createdAt)}
                             </td>
                             <td className="py-3 text-right">
-                              <select
-                                aria-label={`Role for ${member.fullName}`}
+                              <BentoSelect
+                                ariaLabel={`Role for ${member.fullName}`}
+                                size="sm"
+                                align="right"
                                 value={member.role}
                                 disabled={isSelf || updatingUserId === member.id}
-                                onChange={(e) =>
-                                  handleRoleChange(member, e.target.value as UserRole)
-                                }
-                                className="rounded-md border px-2.5 py-1.5 text-xs font-semibold outline-none disabled:opacity-50"
-                                style={{
-                                  backgroundColor: 'var(--bg-canvas)',
-                                  borderColor: 'var(--border-hairline)',
-                                  color: 'var(--text-primary)',
-                                }}
-                              >
-                                <option value="reader">Reader</option>
-                                <option value="manager">Manager</option>
-                                <option value="admin">Admin</option>
-                              </select>
+                                onChange={(next) => handleRoleChange(member, next as UserRole)}
+                                options={[
+                                  { value: 'reader', label: 'Reader' },
+                                  { value: 'manager', label: 'Manager' },
+                                  { value: 'admin', label: 'Admin' },
+                                ]}
+                                className="min-w-[116px]"
+                              />
                             </td>
                           </tr>
                         );
@@ -946,7 +946,7 @@ export function SettingsView({
             <div className="space-y-6">
               {analyticsLoading ? (
                 <div
-                  className="rounded-xl border p-8 text-sm"
+                  className="bento-tile p-8 text-sm"
                   style={{
                     backgroundColor: 'var(--bg-surface)',
                     borderColor: 'var(--border-hairline)',
@@ -982,7 +982,7 @@ export function SettingsView({
                     ].map((kpi) => (
                       <div
                         key={kpi.label}
-                        className="rounded-xl border p-5"
+                        className="bento-tile p-5"
                         style={{
                           backgroundColor: 'var(--bg-surface)',
                           borderColor: 'var(--border-hairline)',
@@ -1001,9 +1001,11 @@ export function SettingsView({
                     ))}
                   </div>
 
+                  <AdminCouponsPanel />
+
                   <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
                     <section
-                      className="rounded-xl border p-6"
+                      className="bento-tile p-6"
                       style={{
                         backgroundColor: 'var(--bg-surface)',
                         borderColor: 'var(--border-hairline)',
@@ -1043,7 +1045,7 @@ export function SettingsView({
                     </section>
 
                     <section
-                      className="rounded-xl border p-6"
+                      className="bento-tile p-6"
                       style={{
                         backgroundColor: 'var(--bg-surface)',
                         borderColor: 'var(--border-hairline)',
@@ -1085,7 +1087,7 @@ export function SettingsView({
           {activeTab === 'desktop' && (
             <div className="space-y-6">
               <section
-                className="rounded-xl border p-6"
+                className="bento-tile p-6"
                 style={{
                   backgroundColor: 'var(--bg-surface)',
                   borderColor: 'var(--border-hairline)',
@@ -1152,7 +1154,7 @@ export function SettingsView({
               </section>
 
               <section
-                className="rounded-xl border p-6"
+                className="bento-tile p-6"
                 style={{
                   backgroundColor: 'var(--bg-surface)',
                   borderColor: 'var(--border-hairline)',
@@ -1205,7 +1207,7 @@ export function SettingsView({
               </section>
 
               <section
-                className="rounded-xl border p-6"
+                className="bento-tile p-6"
                 style={{
                   backgroundColor: 'var(--bg-surface)',
                   borderColor: 'var(--border-hairline)',
@@ -1283,7 +1285,7 @@ export function SettingsView({
           {activeTab === 'legal' && (
             <div className="space-y-6">
               <section
-                className="rounded-xl border p-6"
+                className="bento-tile p-6"
                 style={{
                   backgroundColor: 'var(--bg-surface)',
                   borderColor: 'var(--border-hairline)',
@@ -1334,7 +1336,7 @@ export function SettingsView({
               </section>
 
               <section
-                className="rounded-xl border p-6"
+                className="bento-tile p-6"
                 style={{
                   backgroundColor: 'var(--bg-surface)',
                   borderColor: 'var(--border-hairline)',

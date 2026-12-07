@@ -1,10 +1,8 @@
 :root {
-  /* Parallel L-shaped chrome: the titlebar is 35px tall and the activity
-     bar is 35px wide — the same 35px module. Window caption buttons span
-     the full 35px titlebar height (46px wide each, like native). */
-  --titlebar-h: 35px;
-  --activitybar-w: 35px;
-  --scrollbar-thumb: color-mix(in srgb, var(--text-secondary) 30%, transparent);
+  /* Soft Bento Atelier L-shaped chrome: razor-slim 32px titlebar + 40px activity rail */
+  --titlebar-h: 32px;
+  --activitybar-w: 40px;
+  --scrollbar-thumb: color-mix(in srgb, var(--text-secondary) 28%, transparent);
 }
 
 /* ============================================================
@@ -68,40 +66,44 @@
 .titlebar-mark {
   display: grid;
   place-items: center;
-  width: 20px;
-  height: 20px;
-  border-radius: var(--chrome-radius, 5px);
+  width: 18px;
+  height: 18px;
+  border-radius: 6px;
   font-family: var(--font-serif);
-  font-size: 11px;
-  font-weight: 600;
+  font-size: 10px;
+  font-weight: 700;
   line-height: 1;
   color: #ffffff;
-  background: var(--accent-brand);
+  background: linear-gradient(135deg, var(--accent-brand), var(--accent-brand-hover));
   box-shadow:
-    0 1px 2px color-mix(in srgb, #000 22%, transparent),
-    inset 0 1px 0 color-mix(in srgb, #fff 28%, transparent);
+    0 1px 4px color-mix(in srgb, var(--accent-brand) 36%, transparent),
+    inset 0 1px 0 color-mix(in srgb, #fff 32%, transparent);
 }
 
 .titlebar-wordmark {
   font-family: var(--font-serif);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
   color: var(--text-primary);
 }
 
 .titlebar-divider {
   flex: 0 0 auto;
   width: 1px;
-  height: 12px;
+  height: 11px;
   background: var(--border-hairline);
 }
 
 .titlebar-section {
   overflow: hidden;
+  padding: 1.5px 7px;
+  border-radius: 999px;
+  background: var(--bg-muted);
+  border: 1px solid var(--border-hairline);
   font-size: 9px;
   font-weight: 600;
-  letter-spacing: 0.16em;
+  letter-spacing: 0.09em;
   text-transform: uppercase;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -138,19 +140,20 @@
   align-items: center;
   justify-content: center;
   gap: 5px;
-  height: 26px;
-  padding: 0 7px;
+  height: 22px;
+  padding: 0 8px;
   border: 1px solid transparent;
-  border-radius: var(--chrome-radius, 5px);
+  border-radius: 999px;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 600;
   cursor: pointer;
   transition:
     background-color 150ms ease,
     color 150ms ease,
-    border-color 150ms ease;
+    border-color 150ms ease,
+    transform 120ms ease;
 }
 
 .titlebar-action:hover {

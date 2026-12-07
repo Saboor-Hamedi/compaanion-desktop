@@ -5,7 +5,6 @@ import {
   FileText,
   Gamepad2,
   GraduationCap,
-  LayoutGrid,
   Library,
   Lightbulb,
   LogIn,
@@ -43,7 +42,6 @@ interface ActivityItem {
 }
 
 const FEED_CATEGORY_ITEMS: ActivityItem[] = [
-  { id: 'All', label: 'All articles', icon: LayoutGrid },
   { id: 'Study Notes', label: 'Study Notes', icon: NotebookPen },
   { id: 'Discussion', label: 'Discussion', icon: MessagesSquare },
   { id: 'Question', label: 'Question', icon: CircleHelp },
@@ -52,7 +50,6 @@ const FEED_CATEGORY_ITEMS: ActivityItem[] = [
 ];
 
 const STORE_TYPE_ITEMS: Array<{ id: StoreFilter; label: string; icon: ActivityItem['icon'] }> = [
-  { id: 'all', label: 'All products', icon: LayoutGrid },
   { id: 'article', label: 'Articles', icon: FileText },
   { id: 'lesson', label: 'Lesson packs', icon: GraduationCap },
   { id: 'game', label: 'Games', icon: Gamepad2 },
@@ -125,8 +122,8 @@ export function ActivityBar({
   }, [activeRoute]);
 
   const primaryItems: Array<{ id: NavRoute; label: string; icon: ActivityItem['icon'] }> = [
-    { id: 'feed', label: 'Editorial Feed', icon: BookOpen },
-    { id: 'store', label: 'The Store', icon: ShoppingBag },
+    { id: 'feed', label: 'Feed', icon: BookOpen },
+    { id: 'store', label: 'Store', icon: ShoppingBag },
   ];
 
   const userInitial = (user?.fullName || user?.email || '').trim().charAt(0).toUpperCase();
@@ -172,7 +169,11 @@ export function ActivityBar({
             label={item.label}
             icon={item.icon}
             active={activeRoute === item.id}
-            onClick={() => onNavigate(item.id)}
+            onClick={() => {
+              if (item.id === 'feed') onFeedCategory('All');
+              if (item.id === 'store') onStoreFilter('all');
+              onNavigate(item.id);
+            }}
           />
         ))}
       </div>
@@ -188,7 +189,7 @@ export function ActivityBar({
               icon={item.icon}
               active={feedCategory === item.id}
               onClick={() => {
-                onFeedCategory(item.id);
+                onFeedCategory(feedCategory === item.id ? 'All' : item.id);
                 if (activeRoute !== 'feed') onNavigate('feed');
               }}
               category
@@ -204,7 +205,7 @@ export function ActivityBar({
               icon={item.icon}
               active={storeFilter === item.id}
               onClick={() => {
-                onStoreFilter(item.id);
+                onStoreFilter(storeFilter === item.id ? 'all' : item.id);
                 if (activeRoute !== 'store') onNavigate('store');
               }}
               category

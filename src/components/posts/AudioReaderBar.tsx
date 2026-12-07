@@ -1,6 +1,7 @@
 import React from 'react';
 import { Headphones, Loader2, Pause, Play, Square } from 'lucide-react';
 import { usePostAudio } from '../../hooks/usePostAudio.ts';
+import { BentoSelect } from '../ui/BentoSelect.tsx';
 
 interface AudioReaderBarProps {
   title: string;
@@ -32,24 +33,14 @@ export function AudioReaderBar({ title, content }: AudioReaderBarProps) {
   const isActive = status === 'playing' || status === 'paused' || status === 'loading';
 
   return (
-    <div
-      className="my-6 rounded-lg border px-4 py-3"
-      style={{
-        backgroundColor: 'var(--bg-surface)',
-        borderColor: 'var(--border-hairline)',
-      }}
-    >
+    <div className="bento-tile my-6 px-4 py-3.5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <button
             type="button"
             onClick={togglePlay}
             aria-label={isPlaying ? 'Pause audio narration' : 'Listen with neural voice'}
-            className="inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-md transition-opacity hover:opacity-90"
-            style={{
-              backgroundColor: 'var(--accent-ink)',
-              color: 'var(--text-inverse)',
-            }}
+            className="bento-btn-primary h-10 w-10 cursor-pointer p-0"
           >
             {isLoading ? (
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -80,32 +71,23 @@ export function AudioReaderBar({ title, content }: AudioReaderBarProps) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <select
-            aria-label="Select neural voice"
+          <BentoSelect
+            ariaLabel="Select neural voice"
+            size="sm"
             value={voice}
-            onChange={(e) => setVoice(e.target.value)}
-            className="cursor-pointer rounded-md border px-2.5 py-1.5 text-xs font-medium outline-none"
-            style={{
-              backgroundColor: 'var(--bg-canvas)',
-              borderColor: 'var(--border-hairline)',
-              color: 'var(--text-primary)',
-            }}
-          >
-            {voices.map((v) => (
-              <option key={v.id} value={v.id}>
-                {v.label}
-              </option>
-            ))}
-          </select>
+            onChange={(next) => setVoice(next)}
+            options={voices.map((v) => ({
+              value: v.id,
+              label: v.label,
+            }))}
+            align="right"
+            className="max-w-[200px]"
+          />
 
           <button
             type="button"
             onClick={cycleSpeed}
-            className="cursor-pointer rounded-md border px-3 py-1.5 font-mono text-xs font-medium tabular-nums transition-opacity hover:opacity-80"
-            style={{
-              borderColor: 'var(--border-hairline)',
-              color: 'var(--text-primary)',
-            }}
+            className="bento-btn-soft cursor-pointer px-3 py-1.5 font-mono text-xs tabular-nums"
           >
             {speed}x
           </button>
@@ -114,11 +96,8 @@ export function AudioReaderBar({ title, content }: AudioReaderBarProps) {
               type="button"
               onClick={stop}
               aria-label="Stop narration"
-              className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border transition-opacity hover:opacity-80"
-              style={{
-                borderColor: 'var(--border-hairline)',
-                color: 'var(--text-secondary)',
-              }}
+              className="bento-btn-soft h-8 w-8 cursor-pointer p-0"
+              style={{ color: 'var(--text-secondary)' }}
             >
               <Square className="h-3.5 w-3.5" />
             </button>
