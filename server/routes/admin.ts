@@ -58,7 +58,11 @@ adminRouter.get('/analytics', requireAuth, requirePermission('analytics:read'), 
   }
 });
 
-adminRouter.get('/coupons', requireAuth, requirePermission('users:manage'), async (_req, res) => {
+adminRouter.get('/coupons', requireAuth, requirePermission('users:manage'), async (req, res) => {
+  if (req.authUser?.role !== 'admin') {
+    res.status(403).json({ error: 'Only administrators can manage promo codes.' });
+    return;
+  }
   try {
     const coupons = await listCoupons();
     res.json({ coupons });
@@ -69,6 +73,10 @@ adminRouter.get('/coupons', requireAuth, requirePermission('users:manage'), asyn
 });
 
 adminRouter.post('/coupons', requireAuth, requirePermission('users:manage'), async (req, res) => {
+  if (req.authUser?.role !== 'admin') {
+    res.status(403).json({ error: 'Only administrators can create promo codes.' });
+    return;
+  }
   try {
     const coupon = await createCoupon({
       code: String(req.body?.code || ''),
@@ -86,6 +94,10 @@ adminRouter.post('/coupons', requireAuth, requirePermission('users:manage'), asy
 });
 
 adminRouter.delete('/coupons/:id', requireAuth, requirePermission('users:manage'), async (req, res) => {
+  if (req.authUser?.role !== 'admin') {
+    res.status(403).json({ error: 'Only administrators can delete promo codes.' });
+    return;
+  }
   try {
     const removed = await deleteCoupon(req.params.id);
     if (!removed) {

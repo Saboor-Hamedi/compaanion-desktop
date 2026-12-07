@@ -242,6 +242,18 @@ paymentsRouter.post('/paypal/capture-order', requireAuth, paymentRateLimit, asyn
       payerName,
     });
 
+    if (!capture.verified) {
+      res.status(200).json({
+        success: false,
+        verified: false,
+        pendingApproval: Boolean(capture.pendingApproval),
+        orderId,
+        status: capture.status || 'PENDING_APPROVAL',
+        error: capture.message || 'Complete approval in PayPal first, then tap Verify & Unlock.',
+      });
+      return;
+    }
+
     await repository.upsertPurchaseAndTransaction({
       userId,
       postId,

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Bookmark, Heart, Lock, LockOpen, PlayCircle, Share2 } from 'lucide-react';
 import type { Post, ProductType } from '../../types/index.ts';
 import {
@@ -67,6 +67,13 @@ export function PostCard({
   const readTime = estimateReadingTime(post.content);
   const deck = stripMarkdownExcerpt(post.content, variant === 'lead' ? 200 : 125);
   const authorInitial = (post.author || 'C').trim()[0]?.toUpperCase() || 'C';
+  const [avatarFailed, setAvatarFailed] = useState(false);
+
+  useEffect(() => {
+    setAvatarFailed(false);
+  }, [post.authorAvatar]);
+
+  const showAuthorAvatar = Boolean(post.authorAvatar) && !avatarFailed;
 
   if (variant === 'lead') {
     return (
@@ -153,12 +160,23 @@ export function PostCard({
             }}
           >
             <div className="flex min-w-0 items-center gap-2 text-xs" style={{ color: 'var(--text-secondary)' }}>
-              <span
-                className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-bold"
-                style={{ backgroundColor: 'var(--bg-surface)', color: 'var(--text-primary)', border: '1px solid var(--border-hairline)' }}
-              >
-                {authorInitial}
-              </span>
+              {showAuthorAvatar ? (
+                <img
+                  src={post.authorAvatar}
+                  alt={post.author}
+                  referrerPolicy="no-referrer"
+                  onError={() => setAvatarFailed(true)}
+                  className="h-6 w-6 shrink-0 rounded-full object-cover"
+                  style={{ border: '1px solid var(--border-hairline)' }}
+                />
+              ) : (
+                <span
+                  className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[10px] font-bold"
+                  style={{ backgroundColor: 'var(--bg-surface)', color: 'var(--text-primary)', border: '1px solid var(--border-hairline)' }}
+                >
+                  {authorInitial}
+                </span>
+              )}
               <div className="min-w-0 truncate">
                 <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
                   {post.author}
@@ -316,12 +334,23 @@ export function PostCard({
           style={{ borderColor: 'var(--border-hairline)' }}
         >
           <div className="flex min-w-0 items-center gap-2 text-xs" style={{ color: 'var(--text-secondary)' }}>
-            <span
-              className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[9px] font-bold"
-              style={{ backgroundColor: 'var(--bg-muted)', color: 'var(--text-primary)' }}
-            >
-              {authorInitial}
-            </span>
+            {showAuthorAvatar ? (
+              <img
+                src={post.authorAvatar}
+                alt={post.author}
+                referrerPolicy="no-referrer"
+                onError={() => setAvatarFailed(true)}
+                className="h-5 w-5 shrink-0 rounded-full object-cover"
+                style={{ border: '1px solid var(--border-hairline)' }}
+              />
+            ) : (
+              <span
+                className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[9px] font-bold"
+                style={{ backgroundColor: 'var(--bg-muted)', color: 'var(--text-primary)' }}
+              >
+                {authorInitial}
+              </span>
+            )}
             <span className="truncate font-medium" style={{ color: 'var(--text-primary)' }}>
               {post.author}
             </span>

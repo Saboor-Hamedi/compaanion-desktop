@@ -86,17 +86,13 @@ export function Titlebar({
         <span className="titlebar-section">{section}</span>
       </div>
 
-      {/* Empty strip: the sole drag region (desktop). Double-click toggles maximize. */}
+      {/* Empty strip: the sole drag region (desktop). Tauri's native drag region
+          already handles double-click maximize/restore on Windows, so we must NOT
+          attach a second React onDoubleClick handler (which would maximize then
+          immediately restore). */}
       <div
         className="titlebar-drag"
         {...(tauri ? { 'data-tauri-drag-region': true as const } : {})}
-        onDoubleClick={
-          tauri && !isMac
-            ? () => {
-                void toggleMaximizeDesktopWindow();
-              }
-            : undefined
-        }
       />
 
       <div className="titlebar-actions">

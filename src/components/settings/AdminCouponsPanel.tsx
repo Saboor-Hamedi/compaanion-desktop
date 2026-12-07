@@ -1,10 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import { Plus, Tag, Trash2 } from 'lucide-react';
+import { useAuth } from '../../context/AuthContext.tsx';
 import { useNotifications } from '../../context/NotificationContext.tsx';
 import { api } from '../../services/api.ts';
 import type { PromoCoupon } from '../../types/index.ts';
+import { isAdmin } from '../../utils/roles.ts';
 
 export function AdminCouponsPanel() {
+  const { user } = useAuth();
   const { notify } = useNotifications();
   const [coupons, setCoupons] = useState<PromoCoupon[]>([]);
   const [loading, setLoading] = useState(true);
@@ -13,7 +16,13 @@ export function AdminCouponsPanel() {
   const [maxUses, setMaxUses] = useState('');
   const [creating, setCreating] = useState(false);
 
+  const userIsAdmin = isAdmin(user);
+
   const load = async () => {
+    if (!userIsAdmin) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       const res = await api.adminListCoupons();
@@ -26,8 +35,12 @@ export function AdminCouponsPanel() {
   };
 
   useEffect(() => {
-    void load();
-  }, []);
+    if (userIsAdmin) {
+      void load();
+    }
+  }, [userIsAdmin]);
+
+  if (!userIsAdmin) return null;
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -66,7 +79,7 @@ export function AdminCouponsPanel() {
 
   return (
     <section
-      className="rounded-xl border p-6"
+      className="bento-tile p-6"
       style={{
         backgroundColor: 'var(--bg-surface)',
         borderColor: 'var(--border-hairline)',

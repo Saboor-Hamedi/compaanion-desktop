@@ -169,6 +169,8 @@ export async function capturePayPalCheckoutOrder(params: {
   payerName?: string;
 }): Promise<{
   verified: boolean;
+  pendingApproval?: boolean;
+  message?: string;
   captureId: string;
   status: string;
   currency: string;
@@ -194,9 +196,24 @@ export async function capturePayPalCheckoutOrder(params: {
       expectedAmount: params.expectedAmount,
     });
     if (error || !data?.verified) {
-      throw new Error(
-        error || 'Payment has not been completed on PayPal yet. Please finish checkout first.'
-      );
+      const msg =
+        error || 'Complete approval in PayPal first, then tap Verify & Unlock.';
+      const isPendingApproval =
+        /not been approved|not been completed|order_not_approved|payer_action_required|finish paying|finish checkout/i.test(
+          msg
+        );
+      if (isPendingApproval) {
+        return {
+          verified: false,
+          pendingApproval: true,
+          message: 'Complete approval in PayPal first, then tap Verify & Unlock.',
+          captureId: '',
+          status: 'PENDING_APPROVAL',
+          currency: 'USD',
+          raw: data ?? null,
+        };
+      }
+      throw new Error(msg);
     }
     return {
       verified: true,
@@ -242,7 +259,19 @@ export async function capturePayPalCheckoutOrder(params: {
     };
 
     if (!res.ok) {
-      throw new Error(data.message || `PayPal capture failed (${res.status})`);
+      const msg = data.message || `PayPal capture failed (${res.status})`;
+      if (res.status === 422 || /not_approved|payer_action_required|approved/i.test(msg)) {
+        return {
+          verified: false,
+          pendingApproval: true,
+          message: 'Complete approval in PayPal first, then tap Verify & Unlock.',
+          captureId: '',
+          status: 'PENDING_APPROVAL',
+          currency: 'USD',
+          raw: data,
+        };
+      }
+      throw new Error(msg);
     }
 
     const capture = data.purchase_units?.[0]?.payments?.captures?.[0];

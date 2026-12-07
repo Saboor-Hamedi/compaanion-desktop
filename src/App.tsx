@@ -27,6 +27,7 @@ import {
   getDesktopEnvironment,
   getModifierKeyLabel,
   getPendingDesktopUpdate,
+  isTauriRuntime,
   setDesktopWindowTitle,
   subscribeDesktopMenuEvents,
   type DesktopEnvironmentInfo,
@@ -311,10 +312,14 @@ function CompanionShell() {
   }, [navigate, notify, user]);
 
   // Suppress the native Tauri/WebView2 right-click context menu on app chrome
-  // and surfaces while keeping standard copy/paste right-click working inside
-  // editable text inputs and active text selections.
+  // and surfaces. On production Desktop, always suppress it so WebView2's
+  // native "Inspect" entry can never open DevTools (copy/paste shortcuts remain active).
   useEffect(() => {
     const onContextMenu = (e: MouseEvent) => {
+      if (import.meta.env.PROD && isTauriRuntime()) {
+        e.preventDefault();
+        return;
+      }
       const target = e.target as HTMLElement | null;
       const isEditable =
         Boolean(target) &&
@@ -334,10 +339,25 @@ function CompanionShell() {
   // Cross-platform keyboard shortcuts (macOS Cmd, Windows/Linux Ctrl)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      const key = e.key.toLowerCase();
+
+      // Block DevTools / View-Source shortcuts in production Desktop builds
+      if (import.meta.env.PROD && isTauriRuntime()) {
+        const isDevToolsShortcut =
+          e.key === 'F12' ||
+          ((e.ctrlKey || e.metaKey) && e.shiftKey && (key === 'i' || key === 'j' || key === 'c')) ||
+          (e.metaKey && e.altKey && (key === 'i' || key === 'j' || key === 'c')) ||
+          ((e.ctrlKey || e.metaKey) && key === 'u');
+        if (isDevToolsShortcut) {
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
+      }
+
       const mod = desktopEnv.platform === 'macos' ? e.metaKey : e.ctrlKey || e.metaKey;
       if (!mod) return;
 
-      const key = e.key.toLowerCase();
       if (key === 'k') {
         e.preventDefault();
         setCommandPaletteOpen((prev) => !prev);
@@ -454,6 +474,23 @@ function CompanionShell() {
       setSelectedPost(null);
       return;
     }
+
+    // Instant optimistic update so liking feels lightweight and zero-latency
+    const wasLiked = Boolean(post.isLiked);
+    const optimisticLiked = !wasLiked;
+    const optimisticLikes = Math.max(0, post.likes + (optimisticLiked ? 1 : -1));
+
+    setPosts((prev) =>
+      prev.map((p) =>
+        p.id === post.id ? { ...p, isLiked: optimisticLiked, likes: optimisticLikes } : p
+      )
+    );
+    setSelectedPost((prev) =>
+      prev && prev.id === post.id
+        ? { ...prev, isLiked: optimisticLiked, likes: optimisticLikes }
+        : prev
+    );
+
     try {
       const res = await api.toggleLike(post.id);
       setPosts((prev) =>
@@ -462,19 +499,20 @@ function CompanionShell() {
       setSelectedPost((prev) =>
         prev && prev.id === post.id ? { ...prev, isLiked: res.isLiked, likes: res.likes } : prev
       );
-    } catch (err) {
-      notify('Could not update like', err instanceof Error ? err.message : '', 'error');
+    } catch {
+      // Silently revert optimistic state on failure (no toast spam)
+      setPosts((prev) =>
+        prev.map((p) => (p.id === post.id ? { ...p, isLiked: wasLiked, likes: post.likes } : p))
+      );
+      setSelectedPost((prev) =>
+        prev && prev.id === post.id ? { ...prev, isLiked: wasLiked, likes: post.likes } : prev
+      );
     }
   };
 
   const handleToggleBookmark = (post: Post) => {
     const res = toggleBookmarkPostId(post.id);
     setBookmarkedIds(res.ids);
-    notify(
-      res.isBookmarked ? 'Saved to library' : 'Removed from library',
-      post.title,
-      'info'
-    );
   };
 
   const handleShare = async (post: Post) => {
@@ -508,17 +546,37 @@ function CompanionShell() {
     }
   };
 
+  const closePost = useCallback(() => {
+    setSelectedPost(null);
+    scrollToTop();
+  }, [scrollToTop]);
+
   const handleUnlocked = async (postId: string) => {
-    setPosts((prev) => prev.map((p) => (p.id === postId ? { ...p, hasPurchased: true } : p)));
-    setSelectedPost((prev) => (prev && prev.id === postId ? { ...prev, hasPurchased: true } : prev));
-    // The server withheld the body while locked, so re-fetch to receive the
-    // full content the buyer just paid for.
+    // Immediately unlock in UI (clearing isPreview) and dismiss checkout modal
+    setPaypalPost(null);
+    setPosts((prev) =>
+      prev.map((p) => (p.id === postId ? { ...p, hasPurchased: true, isPreview: false } : p))
+    );
+    setSelectedPost((prev) =>
+      prev && prev.id === postId ? { ...prev, hasPurchased: true, isPreview: false } : prev
+    );
+    // The server withheld the body while locked, so immediately re-fetch to
+    // hydrate the full content, interactive metadata, and downloadable assets.
     try {
       const fresh = await api.getPost(postId);
-      setPosts((prev) => prev.map((p) => (p.id === postId ? fresh : p)));
-      setSelectedPost((prev) => (prev && prev.id === postId ? fresh : prev));
+      const unlockedFresh: Post = { ...fresh, hasPurchased: true, isPreview: false };
+      setPosts((prev) => {
+        const next = prev.map((p) => (p.id === postId ? unlockedFresh : p));
+        try {
+          window.localStorage.setItem(FEED_CACHE_KEY, JSON.stringify(next));
+        } catch {
+          // Ignore storage quota errors
+        }
+        return next;
+      });
+      setSelectedPost((prev) => (prev && prev.id === postId ? unlockedFresh : prev));
     } catch {
-      // Keep the optimistic "purchased" flag; content reloads on next open.
+      // Keep the optimistic unlocked flag; content reloads on next open.
     }
   };
 
@@ -566,7 +624,7 @@ function CompanionShell() {
             post={selectedPost}
             isBookmarked={bookmarkedIds.includes(selectedPost.id)}
             backLabel={route === 'store' ? 'Back to Store' : 'Back to Feed'}
-            onBack={() => setSelectedPost(null)}
+            onBack={closePost}
             onToggleLike={handleToggleLike}
             onToggleBookmark={handleToggleBookmark}
             onShare={handleShare}

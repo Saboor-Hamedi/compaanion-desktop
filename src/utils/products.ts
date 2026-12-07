@@ -47,8 +47,9 @@ export function isProductLocked(post: {
   hasPurchased?: boolean;
   isPreview?: boolean;
 }): boolean {
+  if (post.hasPurchased) return false;
   if (post.isPreview !== undefined) return post.isPreview;
-  return post.price > 0 && !post.hasPurchased;
+  return post.price > 0;
 }
 
 export function formatProductPrice(post: { price: number; hasPurchased?: boolean }): string {

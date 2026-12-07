@@ -10,6 +10,7 @@ interface CoverMediaProps {
   category?: string;
   thumbnailStyle?: string;
   className?: string;
+  hideFallbackTitle?: boolean;
 }
 
 export function CoverMedia({
@@ -19,6 +20,7 @@ export function CoverMedia({
   category,
   thumbnailStyle,
   className = 'aspect-[4/3] w-full',
+  hideFallbackTitle = false,
 }: CoverMediaProps) {
   const { preferences } = useTheme();
   const [failed, setFailed] = useState(false);
@@ -74,6 +76,14 @@ export function CoverMedia({
   }
 
   const gradient = getThumbnailGradient(thumbnailStyle);
+  if (hideFallbackTitle) {
+    return (
+      <div
+        aria-hidden="true"
+        className={`relative overflow-hidden bg-gradient-to-br ${gradient} ${className}`}
+      />
+    );
+  }
   return (
     <div
       className={`relative flex flex-col justify-between overflow-hidden bg-gradient-to-br p-6 text-white ${gradient} ${className}`}

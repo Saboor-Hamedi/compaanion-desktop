@@ -1,23 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
-  Download,
+  ArrowLeft,
   ExternalLink,
-  FileArchive,
-  Headphones,
   Loader2,
-  Maximize2,
-  Minimize2,
-  PlayCircle,
+  Play,
   RotateCcw,
-  ShieldCheck,
-  Sparkles,
 } from 'lucide-react';
-import { useNotifications } from '../../context/NotificationContext.tsx';
 import { api } from '../../services/api.ts';
-import { isTauriRuntime, openExternalLink, resolveApiBaseUrl } from '../../services/desktop.ts';
+import { resolveApiBaseUrl } from '../../services/desktop.ts';
 import type { Post, ProductAssetAccess, ProductAssetSummary } from '../../types/index.ts';
 import { isSafeHttpUrl } from '../../utils/youtube.ts';
 import { BentoSelect } from '../ui/BentoSelect.tsx';
+import { CoverMedia } from '../ui/CoverMedia.tsx';
 
 function toAbsoluteApiUrl(pathOrUrl?: string): string | null {
   if (!pathOrUrl) return null;
@@ -29,13 +24,9 @@ function toAbsoluteApiUrl(pathOrUrl?: string): string | null {
 interface InteractiveProductPlayerProps {
   post: Post;
   accentColor: string;
-}
-
-function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  isHero?: boolean;
+  heroOverlay?: React.ReactNode;
+  onDownloadsReady?: (downloads: ProductAssetSummary[]) => void;
 }
 
 /**
@@ -64,19 +55,58 @@ function prepareSandboxedHtml(rawHtml: string): string {
  */
 export function InteractiveProductPlayer({
   post,
-  accentColor,
+  isHero = false,
+  heroOverlay,
+  onDownloadsReady,
 }: InteractiveProductPlayerProps) {
-  const { notify } = useNotifications();
   const [assets, setAssets] = useState<ProductAssetSummary[]>([]);
   const [loadingList, setLoadingList] = useState(true);
   const [activeAssetId, setActiveAssetId] = useState<string | null>(null);
   const [loadedAccess, setLoadedAccess] = useState<ProductAssetAccess | null>(null);
   const [loadingAccess, setLoadingAccess] = useState(false);
-  const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [error, setError] = useState('');
-  const [expanded, setExpanded] = useState(false);
+  const [cinemaOpen, setCinemaOpen] = useState(false);
+  const [cinemaClosing, setCinemaClosing] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
-  const [showExternalEmbed, setShowExternalEmbed] = useState(false);
+  const closeTimerRef = useRef<number | null>(null);
+
+  const openCinema = () => {
+    if (closeTimerRef.current) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    setCinemaClosing(false);
+    setCinemaOpen(true);
+  };
+
+  const closeCinema = () => {
+    if (!cinemaOpen || cinemaClosing) return;
+    setCinemaClosing(true);
+    closeTimerRef.current = window.setTimeout(() => {
+      setCinemaOpen(false);
+      setCinemaClosing(false);
+      closeTimerRef.current = null;
+    }, 180);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current);
+    };
+  }, []);
+
+  // Close Cinematic Theater cleanly on Escape with unified smooth exit
+  useEffect(() => {
+    if (!cinemaOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeCinema();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [cinemaOpen, cinemaClosing]);
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const bridgeAudioRef = useRef<HTMLAudioElement | null>(null);
   const bridgeUrlRef = useRef<string | null>(null);
@@ -178,6 +208,10 @@ export function InteractiveProductPlayer({
       .then((res) => {
         if (cancelled) return;
         setAssets(res.assets);
+        const downloads = res.assets.filter(
+          (a) => a.assetKind === 'download_zip' || a.assetKind === 'audio' || a.assetKind === 'image'
+        );
+        onDownloadsReady?.(res.locked ? [] : downloads);
         const primaryInteractive = res.assets.find(
           (a) => a.assetKind === 'interactive_html' || a.assetKind === 'external_bundle'
         );
@@ -186,7 +220,10 @@ export function InteractiveProductPlayer({
         }
       })
       .catch(() => {
-        if (!cancelled) setAssets([]);
+        if (!cancelled) {
+          setAssets([]);
+          onDownloadsReady?.([]);
+        }
       })
       .finally(() => {
         if (!cancelled) setLoadingList(false);
@@ -197,8 +234,9 @@ export function InteractiveProductPlayer({
     };
   }, [post.id]);
 
+  // Mint a fresh single-use frame token ONLY when entering Cinema Theater or restarting
   useEffect(() => {
-    if (!activeAssetId) {
+    if (!cinemaOpen || !activeAssetId) {
       setLoadedAccess(null);
       return;
     }
@@ -223,100 +261,56 @@ export function InteractiveProductPlayer({
     return () => {
       cancelled = true;
     };
-  }, [post.id, activeAssetId, reloadNonce]);
+  }, [cinemaOpen, post.id, activeAssetId, reloadNonce]);
 
   const interactiveAssets = assets.filter(
     (a) => a.assetKind === 'interactive_html' || a.assetKind === 'external_bundle'
   );
-  const downloadableAssets = assets.filter(
-    (a) => a.assetKind === 'download_zip' || a.assetKind === 'audio' || a.assetKind === 'image'
-  );
-
-  const handleDownload = async (asset: ProductAssetSummary) => {
-    setDownloadingId(asset.id);
-    setError('');
-    try {
-      const access = await api.getPostAssetAccess(post.id, asset.id);
-      const targetDownloadUrl = toAbsoluteApiUrl(access.url);
-      if (targetDownloadUrl) {
-        if (isTauriRuntime()) {
-          await openExternalLink(targetDownloadUrl);
-        } else {
-          const anchor = document.createElement('a');
-          anchor.href = targetDownloadUrl;
-          anchor.download = asset.label;
-          anchor.rel = 'noopener noreferrer';
-          anchor.target = '_blank';
-          document.body.appendChild(anchor);
-          anchor.click();
-          anchor.remove();
-        }
-        notify('Download started', `Saved "${asset.label}" to your downloads folder.`, 'success');
-      } else if (access.html) {
-        const blob = new Blob([access.html], { type: 'text/html;charset=utf-8' });
-        const blobUrl = URL.createObjectURL(blob);
-        const anchor = document.createElement('a');
-        anchor.href = blobUrl;
-        anchor.download = `${asset.label.replace(/[^a-zA-Z0-9._-]/g, '_')}.html`;
-        document.body.appendChild(anchor);
-        anchor.click();
-        anchor.remove();
-        setTimeout(() => URL.revokeObjectURL(blobUrl), 2000);
-        notify('Download started', `Saved "${asset.label}.html".`, 'success');
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to fetch signed download link.');
-    } finally {
-      setDownloadingId(null);
-    }
-  };
 
   if (loadingList && !safeGameUrl) return null;
-  if (interactiveAssets.length === 0 && downloadableAssets.length === 0 && !safeGameUrl) {
+  if (interactiveAssets.length === 0 && !safeGameUrl) {
     return null;
   }
 
   return (
     <section
       aria-label="Interactive product player and protected downloads"
-      className="mt-6 space-y-4"
+      className={isHero ? 'space-y-4' : 'mt-6 space-y-4'}
     >
-      {/* Interactive HTML5 / Game Stage — crisp 5px studio browser */}
+      {/* Pure unobstructed thumbnail stage with subtle hover glide and dead-center Play button */}
       {(interactiveAssets.length > 0 || safeGameUrl) && (
         <div
-          className={`overflow-hidden rounded-[5px] border ${
-            expanded ? 'fixed inset-3 z-50 flex flex-col shadow-2xl' : ''
+          className={`group relative overflow-hidden rounded-[5px] ${
+            isHero ? 'h-[280px] sm:h-[340px]' : 'h-[220px] sm:h-[260px]'
           }`}
-          style={{
-            backgroundColor: 'var(--bg-surface)',
-            borderColor: 'var(--border-hairline)',
-          }}
+          style={{ backgroundColor: 'var(--bg-muted)' }}
         >
-          <div
-            className="flex flex-wrap items-center justify-between gap-2 border-b px-3.5 py-2"
-            style={{
-              borderColor: 'var(--border-hairline)',
-              backgroundColor: 'var(--bg-muted)',
-            }}
-          >
-            <div className="flex items-center gap-2 text-xs font-semibold">
-              <Sparkles className="h-3.5 w-3.5" style={{ color: accentColor }} />
-              <span style={{ color: 'var(--text-primary)' }}>
-                {loadedAccess?.label || post.metadata?.genre || `Interactive · ${post.title}`}
-              </span>
-              <span
-                className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium"
-                style={{
-                  borderColor: 'var(--border-hairline)',
-                  color: 'var(--text-secondary)',
-                }}
-              >
-                <ShieldCheck className="h-3 w-3" />
-                <span>Sandboxed</span>
-              </span>
-            </div>
+          <div className="pointer-events-none absolute inset-0 overflow-hidden">
+            <CoverMedia
+              src={post.coverImage}
+              alt={post.title}
+              title={post.title}
+              category={post.category}
+              thumbnailStyle={post.thumbnailStyle}
+              hideFallbackTitle
+              className="h-full w-full transition-transform duration-500 ease-out group-hover:scale-[1.03]"
+            />
+          </div>
 
-            <div className="flex items-center gap-1.5">
+          {isHero && heroOverlay}
+
+          <button
+            type="button"
+            onClick={openCinema}
+            aria-label={`Play ${post.title}`}
+            title="Play interactive experience"
+            className="absolute top-1/2 left-1/2 z-10 inline-flex h-14 w-14 -translate-x-1/2 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-black/65 text-white backdrop-blur-sm transition-transform duration-200 hover:scale-105 hover:bg-black/80 active:scale-95"
+          >
+            <Play className="ml-0.5 h-6 w-6 fill-current" />
+          </button>
+
+          {(interactiveAssets.length > 1 || (safeGameUrl && interactiveAssets.length === 0)) && (
+            <div className="absolute right-3 bottom-3 z-10 flex items-center gap-2">
               {interactiveAssets.length > 1 && (
                 <BentoSelect
                   ariaLabel="Select interactive module"
@@ -327,81 +321,110 @@ export function InteractiveProductPlayer({
                     value: a.id,
                     label: a.label,
                   }))}
-                  align="right"
                   className="max-w-[190px]"
                 />
               )}
 
+              {safeGameUrl && interactiveAssets.length === 0 && (
+                <a
+                  href={safeGameUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-full bg-black/60 px-3 text-xs font-semibold text-white no-underline backdrop-blur-sm transition-colors hover:bg-black/80"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  <span>Open</span>
+                </a>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* True Edge-to-Edge Full-Screen Borderless Theater (Desktop & Web) */}
+      {cinemaOpen &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`${post.title} — Interactive Theater`}
+            className={`fixed inset-0 z-[95] h-dvh w-screen overflow-hidden bg-[#07090D] ${
+              cinemaClosing ? 'bento-cinema-exit' : 'bento-cinema-enter'
+            }`}
+          >
+            {/* Subtle floating Back & Restart pills inside the top-left corner of the fullscreen canvas */}
+            <div className="absolute top-3 left-3 z-20 flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={closeCinema}
+                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-black/45 px-3 text-xs font-semibold text-white/95 backdrop-blur-md transition-colors hover:bg-black/70"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>Back</span>
+                <kbd className="ml-0.5 hidden rounded bg-white/15 px-1.5 py-0.5 font-mono text-[9px] text-white/80 sm:inline">
+                  Esc
+                </kbd>
+              </button>
+
               <button
                 type="button"
                 onClick={() => setReloadNonce((n) => n + 1)}
-                title="Restart interactive module"
-                aria-label="Restart interactive module"
-                className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-[5px] border transition-colors hover:bg-[var(--bg-surface)]"
-                style={{
-                  borderColor: 'var(--border-hairline)',
-                  color: 'var(--text-primary)',
-                }}
+                title="Restart experience"
+                aria-label="Restart experience"
+                className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-black/50 text-white/90 backdrop-blur-md transition-colors hover:bg-black/75 hover:text-white"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
               </button>
-
-              <button
-                type="button"
-                onClick={() => setExpanded((v) => !v)}
-                title={expanded ? 'Exit full view' : 'Expand player'}
-                aria-label={expanded ? 'Exit full view' : 'Expand player'}
-                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-[5px] border px-2 text-[11px] font-semibold transition-colors hover:bg-[var(--bg-surface)]"
-                style={{
-                  borderColor: 'var(--border-hairline)',
-                  color: 'var(--text-primary)',
-                }}
-              >
-                {expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-                <span className="hidden sm:inline">{expanded ? 'Exit' : 'Expand'}</span>
-              </button>
             </div>
-          </div>
 
-          {/* Stage content */}
-          {interactiveAssets.length > 0 ? (
-            <div className={expanded ? 'relative flex-1' : 'relative h-[560px] w-full sm:h-[640px]'}>
-              {loadingAccess ? (
-                <div
-                  className="flex h-full items-center justify-center gap-2 text-xs"
-                  style={{ color: 'var(--text-secondary)' }}
-                >
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>Loading interactive experience…</span>
-                </div>
-              ) : loadedAccess?.accessType === 'inline_html' && iframeRenderUrl ? (
+            {/* Full-viewport 100% edge-to-edge borderless game/lesson canvas */}
+            <div className="relative h-full w-full overflow-hidden bg-[#07090D]">
+              {interactiveAssets.length > 0 ? (
+                loadingAccess ? (
+                  <div className="flex h-full items-center justify-center gap-2 text-xs text-white/70">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Loading interactive experience…</span>
+                  </div>
+                ) : loadedAccess?.accessType === 'inline_html' && iframeRenderUrl ? (
+                  <iframe
+                    ref={frameRef}
+                    key={`${loadedAccess.assetId}-${reloadNonce}`}
+                    title={loadedAccess.label}
+                    src={iframeRenderUrl}
+                    allow="autoplay; fullscreen"
+                    sandbox="allow-scripts allow-forms allow-pointer-lock"
+                    referrerPolicy="no-referrer"
+                    className="h-full w-full border-0 bg-white"
+                  />
+                ) : loadedAccess?.accessType === 'inline_html' && loadedAccess.html ? (
+                  <iframe
+                    ref={frameRef}
+                    key={`${loadedAccess.assetId}-${reloadNonce}`}
+                    title={loadedAccess.label}
+                    srcDoc={prepareSandboxedHtml(loadedAccess.html)}
+                    allow="autoplay; fullscreen"
+                    sandbox="allow-scripts allow-forms allow-pointer-lock"
+                    referrerPolicy="no-referrer"
+                    className="h-full w-full border-0 bg-white"
+                  />
+                ) : loadedAccess?.accessType === 'signed_url' && loadedAccess.url ? (
+                  <iframe
+                    ref={frameRef}
+                    key={`${loadedAccess.assetId}-${reloadNonce}`}
+                    title={loadedAccess.label}
+                    src={loadedAccess.url}
+                    allow="autoplay; fullscreen"
+                    sandbox="allow-scripts allow-forms allow-pointer-lock"
+                    referrerPolicy="no-referrer"
+                    className="h-full w-full border-0 bg-white"
+                  />
+                ) : null
+              ) : safeGameUrl ? (
                 <iframe
-                  ref={frameRef}
-                  key={`${loadedAccess.assetId}-${reloadNonce}`}
-                  title={loadedAccess.label}
-                  src={iframeRenderUrl}
-                  allow="autoplay; fullscreen"
-                  sandbox="allow-scripts allow-forms allow-pointer-lock"
-                  referrerPolicy="no-referrer"
-                  className="h-full w-full border-0 bg-white"
-                />
-              ) : loadedAccess?.accessType === 'inline_html' && loadedAccess.html ? (
-                <iframe
-                  ref={frameRef}
-                  key={`${loadedAccess.assetId}-${reloadNonce}`}
-                  title={loadedAccess.label}
-                  srcDoc={prepareSandboxedHtml(loadedAccess.html)}
-                  allow="autoplay; fullscreen"
-                  sandbox="allow-scripts allow-forms allow-pointer-lock"
-                  referrerPolicy="no-referrer"
-                  className="h-full w-full border-0 bg-white"
-                />
-              ) : loadedAccess?.accessType === 'signed_url' && loadedAccess.url ? (
-                <iframe
-                  ref={frameRef}
-                  key={`${loadedAccess.assetId}-${reloadNonce}`}
-                  title={loadedAccess.label}
-                  src={loadedAccess.url}
+                  key={`ext-${reloadNonce}`}
+                  title={post.title}
+                  src={safeGameUrl}
                   allow="autoplay; fullscreen"
                   sandbox="allow-scripts allow-forms allow-pointer-lock"
                   referrerPolicy="no-referrer"
@@ -409,126 +432,9 @@ export function InteractiveProductPlayer({
                 />
               ) : null}
             </div>
-          ) : safeGameUrl ? (
-            <div className="p-4">
-              {showExternalEmbed ? (
-                <div className={expanded ? 'h-full min-h-[460px]' : 'h-[480px] w-full'}>
-                  <iframe
-                    key={`ext-${reloadNonce}`}
-                    title={post.title}
-                    src={safeGameUrl}
-                    allow="autoplay; fullscreen"
-                    sandbox="allow-scripts allow-forms allow-pointer-lock"
-                    referrerPolicy="no-referrer"
-                    className="h-full w-full rounded-lg border-0 bg-white"
-                  />
-                </div>
-              ) : (
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                    Play directly inside Companion or launch in your browser.
-                  </p>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setShowExternalEmbed(true)}
-                      className="inline-flex cursor-pointer items-center gap-2 rounded-md px-4 py-2 text-xs font-semibold text-white transition-opacity hover:opacity-90"
-                      style={{ backgroundColor: accentColor }}
-                    >
-                      <PlayCircle className="h-4 w-4" />
-                      <span>Play inside Companion</span>
-                    </button>
-                    <a
-                      href={safeGameUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 rounded-md border px-3.5 py-2 text-xs font-semibold transition-opacity hover:opacity-80"
-                      style={{
-                        borderColor: 'var(--border-hairline)',
-                        color: 'var(--text-primary)',
-                      }}
-                    >
-                      <ExternalLink className="h-3.5 w-3.5" />
-                      <span>Open externally</span>
-                    </a>
-                  </div>
-                </div>
-              )}
-            </div>
-          ) : null}
-        </div>
-      )}
-
-      {/* Protected Downloads (Website ZIPs, Audio Narration, Media Packs) */}
-      {downloadableAssets.length > 0 && (
-        <div
-          className="rounded-xl border p-4"
-          style={{
-            backgroundColor: 'var(--bg-surface)',
-            borderColor: 'var(--border-hairline)',
-          }}
-        >
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-xs font-semibold uppercase tracking-wide" style={{ color: 'var(--text-secondary)' }}>
-              Included files &amp; downloads
-            </h3>
-            <span className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-              Short-lived signed links
-            </span>
-          </div>
-
-          <ul className="mt-3 space-y-2">
-            {downloadableAssets.map((asset) => {
-              const Icon = asset.assetKind === 'audio' ? Headphones : FileArchive;
-              const busy = downloadingId === asset.id;
-              return (
-                <li
-                  key={asset.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border px-3 py-2.5"
-                  style={{
-                    backgroundColor: 'var(--bg-canvas)',
-                    borderColor: 'var(--border-hairline)',
-                  }}
-                >
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <Icon className="h-4 w-4 shrink-0" style={{ color: accentColor }} />
-                    <div className="min-w-0">
-                      <p
-                        className="truncate text-xs font-semibold"
-                        style={{ color: 'var(--text-primary)' }}
-                      >
-                        {asset.label}
-                      </p>
-                      <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                        {asset.mimeType}
-                        {asset.sizeBytes > 0 ? ` · ${formatBytes(asset.sizeBytes)}` : ''}
-                      </p>
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => void handleDownload(asset)}
-                    disabled={busy}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-semibold transition-opacity hover:opacity-80 disabled:opacity-50"
-                    style={{
-                      borderColor: 'var(--border-hairline)',
-                      color: 'var(--text-primary)',
-                    }}
-                  >
-                    {busy ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Download className="h-3.5 w-3.5" />
-                    )}
-                    <span>{busy ? 'Preparing…' : 'Download'}</span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
 
       {error && (
         <p className="text-xs font-medium" style={{ color: 'var(--status-error)' }}>

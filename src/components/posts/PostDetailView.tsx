@@ -1,21 +1,29 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Bookmark,
   ChevronLeft,
   ChevronRight,
+  Download,
   Edit3,
   ExternalLink,
+  FileArchive,
+  Headphones,
   Heart,
+  Loader2,
   Lock,
   Maximize2,
   Minimize2,
+  Play,
   Share2,
   Trash2,
   X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.tsx';
-import type { Post } from '../../types/index.ts';
+import { useNotifications } from '../../context/NotificationContext.tsx';
+import { api } from '../../services/api.ts';
+import { isTauriRuntime, openExternalLink, resolveApiBaseUrl } from '../../services/desktop.ts';
+import type { Post, ProductAssetSummary } from '../../types/index.ts';
 import { estimateReadingTime, formatCount, formatPrice, timeAgo } from '../../utils/format.ts';
 import { isProductLocked, productTypeMeta } from '../../utils/products.ts';
 import { canManagePosts } from '../../utils/roles.ts';
@@ -41,6 +49,20 @@ interface PostDetailViewProps {
   onTagSearch: (tag: string) => void;
 }
 
+function toAbsoluteDownloadUrl(pathOrUrl?: string): string | null {
+  if (!pathOrUrl) return null;
+  if (pathOrUrl.startsWith('http://') || pathOrUrl.startsWith('https://')) return pathOrUrl;
+  const base = resolveApiBaseUrl() || (typeof window !== 'undefined' ? window.location.origin : '');
+  return base ? `${base}${pathOrUrl}` : pathOrUrl;
+}
+
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 export function PostDetailView({
   post,
   isBookmarked,
@@ -55,10 +77,83 @@ export function PostDetailView({
   onTagSearch,
 }: PostDetailViewProps) {
   const { user } = useAuth();
+  const { notify } = useNotifications();
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [focusMode, setFocusMode] = useState(false);
+  const [downloadableAssets, setDownloadableAssets] = useState<ProductAssetSummary[]>([]);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [downloadsMenuOpen, setDownloadsMenuOpen] = useState(false);
+  const downloadsMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setDownloadableAssets([]);
+    setDownloadsMenuOpen(false);
+  }, [post.id]);
+
+  useEffect(() => {
+    if (!downloadsMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (downloadsMenuRef.current && !downloadsMenuRef.current.contains(e.target as Node)) {
+        setDownloadsMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDownloadsMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [downloadsMenuOpen]);
+
+  const handleDownloadAsset = useCallback(
+    async (asset: ProductAssetSummary) => {
+      setDownloadingId(asset.id);
+      try {
+        const access = await api.getPostAssetAccess(post.id, asset.id);
+        const targetDownloadUrl = toAbsoluteDownloadUrl(access.url);
+        if (targetDownloadUrl) {
+          if (isTauriRuntime()) {
+            await openExternalLink(targetDownloadUrl);
+          } else {
+            const anchor = document.createElement('a');
+            anchor.href = targetDownloadUrl;
+            anchor.download = asset.label;
+            anchor.rel = 'noopener noreferrer';
+            anchor.target = '_blank';
+            document.body.appendChild(anchor);
+            anchor.click();
+            anchor.remove();
+          }
+          setDownloadsMenuOpen(false);
+        } else if (access.html) {
+          const blob = new Blob([access.html], { type: 'text/html;charset=utf-8' });
+          const blobUrl = URL.createObjectURL(blob);
+          const anchor = document.createElement('a');
+          anchor.href = blobUrl;
+          anchor.download = `${asset.label.replace(/[^a-zA-Z0-9._-]/g, '_')}.html`;
+          document.body.appendChild(anchor);
+          anchor.click();
+          anchor.remove();
+          setTimeout(() => URL.revokeObjectURL(blobUrl), 2000);
+          setDownloadsMenuOpen(false);
+        }
+      } catch (err) {
+        notify(
+          'Download failed',
+          err instanceof Error ? err.message : 'Unable to fetch signed download link.',
+          'error'
+        );
+      } finally {
+        setDownloadingId(null);
+      }
+    },
+    [notify, post.id]
+  );
 
   const previewImages = useMemo(() => {
     const imgs: string[] = [];
@@ -125,153 +220,304 @@ export function PostDetailView({
     }
   };
 
+  const isInteractivePost =
+    post.productType === 'game' ||
+    Boolean(post.metadata?.hasInteractive) ||
+    Boolean(post.metadata?.gameUrl);
+
+  const isInteractiveHero = !isLocked && isInteractivePost;
+
+  const heroTopControls = (
+    <div className="absolute inset-x-3 top-3 z-10 flex items-center justify-between gap-2">
+      <button
+        type="button"
+        onClick={onBack}
+        className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-black/35 px-3 text-xs font-semibold text-white/95 backdrop-blur-md transition-colors hover:bg-black/55"
+      >
+        <ArrowLeft className="h-3.5 w-3.5" />
+        <span>{backLabel}</span>
+      </button>
+
+      <div className="flex items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => setFocusMode((v) => !v)}
+          aria-pressed={focusMode}
+          title={focusMode ? 'Exit focus mode' : 'Focus reading mode'}
+          className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-black/35 px-3 text-xs font-semibold text-white/95 backdrop-blur-md transition-colors hover:bg-black/55"
+        >
+          {focusMode ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+          <span>{focusMode ? 'Exit' : 'Focus'}</span>
+        </button>
+
+        {post.coverImage && !isInteractiveHero && (
+          <button
+            type="button"
+            onClick={() => setLightboxIndex(0)}
+            title="View full image"
+            aria-label="View full image"
+            className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-black/35 text-white/95 backdrop-blur-md transition-colors hover:bg-black/55"
+          >
+            <Maximize2 className="h-3.5 w-3.5" />
+          </button>
+        )}
+
+        {canModify && (
+          <>
+            <button
+              type="button"
+              onClick={() => onEdit(post)}
+              title="Edit post"
+              aria-label="Edit post"
+              className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-full bg-black/35 px-2.5 text-xs font-semibold text-white/95 backdrop-blur-md transition-colors hover:bg-black/55"
+            >
+              <Edit3 className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Edit</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirmDeleteOpen(true)}
+              title="Delete post"
+              aria-label="Delete post"
+              className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-black/35 text-red-200 backdrop-blur-md transition-colors hover:bg-red-600/75 hover:text-white"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+
   return (
     <article
       className={`mx-auto px-4 py-5 transition-all duration-300 sm:px-6 lg:py-8 ${
         focusMode ? 'max-w-2xl' : 'max-w-3xl'
       }`}
     >
-      {/* Mobile-style Integrated Editorial Hero — unified 5px radius, zero border or shadow */}
-      <header className="relative overflow-hidden rounded-[5px]" style={{ backgroundColor: 'var(--bg-muted)' }}>
-        <div className="relative h-[280px] w-full sm:h-[340px]">
-          <CoverMedia
-            src={post.coverImage}
-            alt={post.title}
-            title={post.title}
-            category={post.category}
-            thumbnailStyle={post.thumbnailStyle}
-            className="h-full w-full"
-          />
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/82 via-black/32 to-black/28"
-          />
-
-          {/* Top subtle floating controls integrated inside the hero */}
-          <div className="absolute inset-x-3 top-3 z-10 flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={onBack}
-              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-black/30 px-3 text-xs font-semibold text-white/95 backdrop-blur-md transition-colors hover:bg-black/48"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              <span>{backLabel}</span>
-            </button>
-
-            <div className="flex items-center gap-1.5">
+      {/* Pure unobstructed thumbnail — Play button centered for interactive posts (launches or prompts payment) */}
+      {isInteractiveHero ? (
+        <InteractiveProductPlayer
+          key={`${post.id}-${post.hasPurchased ? 'u' : 'l'}-${post.updatedAt || ''}`}
+          post={post}
+          accentColor={typeMeta.accent}
+          isHero
+          heroOverlay={heroTopControls}
+          onDownloadsReady={setDownloadableAssets}
+        />
+      ) : (
+        <header className="group relative overflow-hidden rounded-[5px]" style={{ backgroundColor: 'var(--bg-muted)' }}>
+          <div className="relative h-[280px] w-full sm:h-[340px]">
+            <div className="pointer-events-none absolute inset-0 overflow-hidden">
+              <CoverMedia
+                src={post.coverImage}
+                alt={post.title}
+                title={post.title}
+                category={post.category}
+                thumbnailStyle={post.thumbnailStyle}
+                hideFallbackTitle
+                className="h-full w-full transition-transform duration-500 ease-out group-hover:scale-[1.03]"
+              />
+            </div>
+            {heroTopControls}
+            {isInteractivePost && isLocked && (
               <button
                 type="button"
-                onClick={() => setFocusMode((v) => !v)}
-                aria-pressed={focusMode}
-                title={focusMode ? 'Exit focus mode' : 'Focus reading mode'}
-                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-black/30 px-3 text-xs font-semibold text-white/95 backdrop-blur-md transition-colors hover:bg-black/48"
+                onClick={() => onOpenPayPal(post)}
+                aria-label={`Unlock and play ${post.title}`}
+                title={`Unlock for ${formatPrice(post.price)}`}
+                className="absolute top-1/2 left-1/2 z-10 inline-flex h-14 w-14 -translate-x-1/2 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-black/65 text-white backdrop-blur-sm transition-transform duration-200 hover:scale-105 hover:bg-black/80 active:scale-95"
               >
-                {focusMode ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-                <span>{focusMode ? 'Exit' : 'Focus'}</span>
+                <Play className="ml-0.5 h-6 w-6 fill-current" />
+              </button>
+            )}
+          </div>
+        </header>
+      )}
+
+      {/* Clean Full-Width Title Below Thumbnail — No overlay layer, identical for admins and readers */}
+      <h1
+        className="mt-4 w-full font-serif text-xl font-bold leading-snug tracking-tight sm:text-2xl"
+        style={{ color: 'var(--text-primary)' }}
+      >
+        {post.title}
+      </h1>
+
+      {/* Unified Badges, Meta & Action Bar — Identical across admin, buyer, and reader views */}
+      <div
+        className="mt-2.5 flex flex-wrap items-center justify-between gap-3 border-b pb-3.5"
+        style={{ borderColor: 'var(--border-hairline)' }}
+      >
+        <div className="flex flex-wrap items-center gap-1.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
+          <span
+            className="bento-pill"
+            style={{
+              backgroundColor: 'var(--tint-article-bg)',
+              color: 'var(--tint-article-fg)',
+            }}
+          >
+            {post.category || 'Editorial'}
+          </span>
+          {post.productType !== 'article' && (
+            <span
+              className="bento-pill"
+              style={{
+                backgroundColor:
+                  post.productType === 'game' ? 'var(--tint-game-bg)' : 'var(--tint-lesson-bg)',
+                color:
+                  post.productType === 'game' ? 'var(--tint-game-fg)' : 'var(--tint-lesson-fg)',
+              }}
+            >
+              {typeMeta.label}
+            </span>
+          )}
+          {post.productType === 'game' || isInteractiveHero || Boolean(post.metadata?.hasInteractive) ? (
+            <span
+              className="bento-pill"
+              style={{
+                backgroundColor: 'var(--tint-game-bg)',
+                color: 'var(--tint-game-fg)',
+              }}
+            >
+              Interactive
+            </span>
+          ) : (
+            <span>{estimateReadingTime(post.content)}</span>
+          )}
+          <span
+            className="bento-pill font-mono tabular-nums"
+            style={{
+              backgroundColor:
+                post.price > 0 && post.hasPurchased ? 'var(--tint-game-bg)' : 'var(--bg-muted)',
+              color:
+                post.price > 0 && post.hasPurchased ? 'var(--tint-game-fg)' : 'var(--text-primary)',
+            }}
+          >
+            {post.price > 0
+              ? post.hasPurchased
+                ? 'Unlocked'
+                : formatPrice(post.price)
+              : 'Free'}
+          </span>
+          <span aria-hidden="true">·</span>
+          <span>{timeAgo(post.createdAt)}</span>
+        </div>
+
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => onToggleLike(post)}
+            aria-label="Like post"
+            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[5px] px-2.5 text-xs font-semibold tabular-nums transition-colors hover:bg-[var(--bg-muted)]"
+            style={{ color: post.isLiked ? 'var(--accent-brand)' : 'var(--text-secondary)' }}
+          >
+            <Heart className={`h-4 w-4 ${post.isLiked ? 'fill-current' : ''}`} />
+            <span>{formatCount(post.likes)}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onToggleBookmark(post)}
+            aria-label={isBookmarked ? 'Remove bookmark' : 'Save post'}
+            title={isBookmarked ? 'Saved' : 'Save'}
+            className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[5px] transition-colors hover:bg-[var(--bg-muted)]"
+            style={{ color: isBookmarked ? 'var(--accent-brand)' : 'var(--text-secondary)' }}
+          >
+            <Bookmark className={`h-4 w-4 ${isBookmarked ? 'fill-current' : ''}`} />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onShare(post)}
+            aria-label="Share post"
+            title="Share"
+            className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-[5px] transition-colors hover:bg-[var(--bg-muted)]"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            <Share2 className="h-4 w-4" />
+          </button>
+
+          {!isLocked && downloadableAssets.length > 0 && (
+            <div ref={downloadsMenuRef} className="relative">
+              <button
+                type="button"
+                disabled={Boolean(downloadingId)}
+                onClick={() => {
+                  if (downloadableAssets.length === 1) {
+                    void handleDownloadAsset(downloadableAssets[0]);
+                  } else {
+                    setDownloadsMenuOpen((v) => !v);
+                  }
+                }}
+                aria-label={
+                  downloadableAssets.length === 1
+                    ? `Download ${downloadableAssets[0].label}`
+                    : `Download ${downloadableAssets.length} files`
+                }
+                title={
+                  downloadableAssets.length === 1
+                    ? `Download ${downloadableAssets[0].label}`
+                    : `Downloads (${downloadableAssets.length})`
+                }
+                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[5px] px-2 text-xs font-semibold transition-colors hover:bg-[var(--bg-muted)] disabled:opacity-50"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                {downloadingId ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Download className="h-4 w-4" />
+                )}
+                {downloadableAssets.length > 1 && (
+                  <span className="tabular-nums">{downloadableAssets.length}</span>
+                )}
               </button>
 
-              {post.coverImage && (
-                <button
-                  type="button"
-                  onClick={() => setLightboxIndex(0)}
-                  title="View full image"
-                  aria-label="View full image"
-                  className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-black/30 text-white/95 backdrop-blur-md transition-colors hover:bg-black/48"
+              {downloadsMenuOpen && downloadableAssets.length > 1 && (
+                <div
+                  role="menu"
+                  className="absolute right-0 z-30 mt-1.5 w-64 overflow-hidden rounded-[5px] border p-1 shadow-lg"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-hairline)',
+                  }}
                 >
-                  <Maximize2 className="h-3.5 w-3.5" />
-                </button>
-              )}
-
-              {canModify && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => onEdit(post)}
-                    title="Edit post"
-                    aria-label="Edit post"
-                    className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-full bg-black/30 px-2.5 text-xs font-semibold text-white/95 backdrop-blur-md transition-colors hover:bg-black/48"
+                  <div
+                    className="px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wider"
+                    style={{ color: 'var(--text-secondary)' }}
                   >
-                    <Edit3 className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">Edit</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmDeleteOpen(true)}
-                    title="Delete post"
-                    aria-label="Delete post"
-                    className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-black/30 text-red-200 backdrop-blur-md transition-colors hover:bg-red-600/75 hover:text-white"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </>
+                    Downloads
+                  </div>
+                  {downloadableAssets.map((asset) => {
+                    const Icon = asset.assetKind === 'audio' ? Headphones : FileArchive;
+                    const busy = downloadingId === asset.id;
+                    return (
+                      <button
+                        key={asset.id}
+                        type="button"
+                        role="menuitem"
+                        disabled={busy}
+                        onClick={() => void handleDownloadAsset(asset)}
+                        className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-[5px] px-2.5 py-2 text-left text-xs transition-colors hover:bg-[var(--bg-muted)] disabled:opacity-50"
+                        style={{ color: 'var(--text-primary)' }}
+                      >
+                        <span className="flex min-w-0 items-center gap-2">
+                          <Icon className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-brand)' }} />
+                          <span className="truncate font-medium">{asset.label}</span>
+                        </span>
+                        <span className="shrink-0 text-[10px] tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                          {busy ? '…' : formatBytes(asset.sizeBytes) || 'Get'}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               )}
             </div>
-          </div>
+          )}
 
-          {/* Bottom editorial title, badges, author & subtle action pills */}
-          <div className="absolute inset-x-0 bottom-0 z-10 p-5 text-white sm:p-7">
-            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
-              <span className="rounded-full bg-white/18 px-2.5 py-0.5 backdrop-blur-md">
-                {post.category || 'Editorial'}
-              </span>
-              {post.productType !== 'article' && (
-                <span className="rounded-full bg-white/18 px-2.5 py-0.5 uppercase tracking-wide backdrop-blur-md">
-                  {typeMeta.label}
-                </span>
-              )}
-              <span className="rounded-full bg-white/14 px-2.5 py-0.5 backdrop-blur-md">
-                {post.productType === 'game' ? 'Interactive' : estimateReadingTime(post.content)}
-              </span>
-              <span className="rounded-full bg-white/18 px-2.5 py-0.5 font-mono tabular-nums backdrop-blur-md">
-                {post.price > 0
-                  ? post.hasPurchased
-                    ? `Unlocked · ${formatPrice(post.price)}`
-                    : formatPrice(post.price)
-                  : 'Free'}
-              </span>
-            </div>
-
-            <h1 className="mt-2.5 font-serif text-2xl font-bold leading-tight tracking-tight text-balance text-white sm:text-3xl lg:text-[36px]">
-              {post.title}
-            </h1>
-
-            <div className="mt-3.5 flex flex-wrap items-center justify-between gap-3">
-              <div className="text-xs text-white/80">
-                <span className="font-semibold text-white">{post.author}</span>
-                <span className="mx-1.5" aria-hidden="true">·</span>
-                <span>{timeAgo(post.createdAt)}</span>
-              </div>
-
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => onToggleLike(post)}
-                  className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-white/15 px-3 text-xs font-semibold text-white tabular-nums backdrop-blur-md transition-colors hover:bg-white/25"
-                >
-                  <Heart className={`h-3.5 w-3.5 ${post.isLiked ? 'fill-red-400 text-red-400' : ''}`} />
-                  <span>{formatCount(post.likes)}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onToggleBookmark(post)}
-                  className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-white/15 px-3 text-xs font-semibold text-white backdrop-blur-md transition-colors hover:bg-white/25"
-                >
-                  <Bookmark className={`h-3.5 w-3.5 ${isBookmarked ? 'fill-white' : ''}`} />
-                  <span>{isBookmarked ? 'Saved' : 'Save'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onShare(post)}
-                  aria-label="Share"
-                  className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-white/15 text-white backdrop-blur-md transition-colors hover:bg-white/25"
-                >
-                  <Share2 className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </div>
-          </div>
+          {!isLocked && <AudioReaderBar title={post.title} content={post.content} />}
         </div>
-      </header>
+      </div>
 
       {/* Optional extra preview screenshots strip */}
       {previewImages.length > 1 && (
@@ -295,17 +541,16 @@ export function PostDetailView({
         </div>
       )}
 
-      {!isLocked && <AudioReaderBar title={post.title} content={post.content} />}
-
       {!isLocked && post.youtubeUrl && (
         <YouTubeEmbed url={post.youtubeUrl} title={post.title} />
       )}
 
-      {!isLocked && (
+      {!isLocked && !isInteractiveHero && (
         <InteractiveProductPlayer
-          key={`${post.id}-${post.updatedAt || ''}`}
+          key={`${post.id}-${post.hasPurchased ? 'u' : 'l'}-${post.updatedAt || ''}`}
           post={post}
           accentColor={typeMeta.accent}
+          onDownloadsReady={setDownloadableAssets}
         />
       )}
 

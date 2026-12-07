@@ -96,7 +96,12 @@ assetsRouter.get('/asset-frame/:token', async (req, res) => {
   try {
     const verified = verifyAssetFrameToken(req.params.token, { consume: true });
     if (!verified) {
-      res.status(403).type('text/plain').send('Asset link expired or already used. Reload the product inside Companion.');
+      res
+        .status(403)
+        .type('text/html; charset=utf-8')
+        .send(
+          `<!DOCTYPE html><html><head><meta charset="utf-8"><style>*{box-sizing:border-box}html,body{margin:0;height:100%;background:#07090D;color:#F3F5F8;font-family:Inter,system-ui,-apple-system,sans-serif;display:grid;place-items:center;padding:24px}.card{max-width:420px;text-align:center;padding:28px 24px;border-radius:5px;background:#131720;border:1px solid rgba(255,255,255,0.09)}h2{margin:0 0 8px;font-size:16px;font-weight:700}p{margin:0;font-size:13px;line-height:1.6;color:#98A1B0}</style></head><body><div class="card"><h2>Session Expired</h2><p>This single-use interactive link has already been used or expired. Click the <strong>Restart</strong> button in the top-left corner to launch a fresh session.</p></div></body></html>`
+        );
       return;
     }
 

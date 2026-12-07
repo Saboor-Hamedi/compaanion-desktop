@@ -8,6 +8,7 @@ import {
   Lock,
   Palette,
   Search,
+  Tag,
   Trash2,
   Upload,
   User,
@@ -40,6 +41,7 @@ export type SettingsTab =
   | 'personal'
   | 'security'
   | 'users'
+  | 'promos'
   | 'analytics'
   | 'legal';
 
@@ -317,6 +319,7 @@ export function SettingsView({
     { id: 'personal', label: 'Personal Information', icon: User },
     { id: 'security', label: 'Security & Account', icon: Lock },
     { id: 'users', label: 'Manage Users', icon: Users, adminOnly: true },
+    { id: 'promos', label: 'Promo Codes', icon: Tag, adminOnly: true },
     { id: 'analytics', label: 'Analytics Dashboard', icon: BarChart3, adminOnly: true },
     { id: 'legal', label: 'Connections & Legal', icon: FileText },
   ];
@@ -941,9 +944,13 @@ export function SettingsView({
             </section>
           )}
 
+          {/* 4b. ADMIN-ONLY PROMO CODES */}
+          {activeTab === 'promos' && userIsAdmin && <AdminCouponsPanel />}
+
           {/* 5. ADMIN ANALYTICS */}
           {activeTab === 'analytics' && userIsAdmin && (
             <div className="space-y-6">
+              <AdminCouponsPanel />
               {analyticsLoading ? (
                 <div
                   className="bento-tile p-8 text-sm"
@@ -1000,8 +1007,6 @@ export function SettingsView({
                       </div>
                     ))}
                   </div>
-
-                  <AdminCouponsPanel />
 
                   <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
                     <section

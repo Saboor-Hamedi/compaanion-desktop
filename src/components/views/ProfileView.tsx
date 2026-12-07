@@ -427,15 +427,6 @@ export function ProfileView({
                           thumbnailStyle={post.thumbnailStyle}
                           className="aspect-[16/10] w-full transition-transform duration-500 group-hover:scale-[1.03]"
                         />
-                        <span
-                          className="bento-pill absolute top-2 right-2 font-mono text-[10px] backdrop-blur-md"
-                          style={{
-                            backgroundColor: isOwned ? 'var(--tint-game-bg)' : 'color-mix(in srgb, var(--bg-surface) 90%, transparent)',
-                            color: isOwned ? 'var(--tint-game-fg)' : 'var(--text-primary)',
-                          }}
-                        >
-                          {isOwned ? 'Unlocked' : formatPrice(post.price)}
-                        </span>
                       </div>
                     </div>
                     <div className="flex flex-1 flex-col justify-between p-3.5">
@@ -462,9 +453,18 @@ export function ProfileView({
                         >
                           {post.title}
                         </p>
+                        <div className="mt-1 flex items-center gap-1.5 text-[10px]" style={{ color: 'var(--text-secondary)' }}>
+                          <span
+                            className="font-mono font-medium"
+                            style={{ color: isOwned ? 'var(--tint-game-fg)' : 'var(--text-secondary)' }}
+                          >
+                            {isOwned ? 'Unlocked' : post.price > 0 ? formatPrice(post.price) : 'Free'}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span>{timeAgo(post.createdAt)}</span>
+                        </div>
                       </div>
-                      <div className="mt-3 flex items-center justify-between text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                        <span>{timeAgo(post.createdAt)}</span>
+                      <div className="mt-3 flex items-center justify-end text-[11px]" style={{ color: 'var(--text-secondary)' }}>
                         <span className="inline-flex items-center gap-1 font-semibold" style={{ color: 'var(--accent-brand)' }}>
                           {post.productType === 'game' ? 'Play' : 'Open'}
                           <ArrowRight className="h-3 w-3 transition-transform group-hover:translate-x-0.5" />
@@ -498,7 +498,7 @@ export function ProfileView({
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span
-                        className="bento-pill"
+                        className="bento-pill text-[10px]"
                         style={{ backgroundColor: typeTint.bg, color: typeTint.fg }}
                       >
                         {post.productType === 'game' ? (
@@ -508,15 +508,14 @@ export function ProfileView({
                         ) : null}
                         {meta.label}
                       </span>
-                      <span
-                        className="bento-pill font-mono tabular-nums"
-                        style={{
-                          backgroundColor: isOwned ? 'var(--tint-game-bg)' : 'var(--bg-muted)',
-                          color: isOwned ? 'var(--tint-game-fg)' : 'var(--text-secondary)',
-                        }}
-                      >
-                        {isOwned ? 'Unlocked' : formatPrice(post.price)}
-                      </span>
+                      {post.status === 'private' && (
+                        <span
+                          className="bento-pill text-[10px]"
+                          style={{ backgroundColor: 'var(--tint-amber-bg)', color: 'var(--tint-amber-fg)' }}
+                        >
+                          Draft
+                        </span>
+                      )}
                     </div>
                     <p
                       className="mt-1 truncate font-serif text-[15px] font-bold"
@@ -525,14 +524,21 @@ export function ProfileView({
                       {post.title}
                     </p>
                     <div
-                      className="mt-0.5 flex items-center justify-between text-[11px]"
+                      className="mt-0.5 flex items-center justify-between text-[10px]"
                       style={{ color: 'var(--text-secondary)' }}
                     >
-                      <span className="truncate">
-                        {post.author} · {timeAgo(post.createdAt)}
+                      <span className="flex items-center gap-1.5 truncate">
+                        <span
+                          className="font-mono font-medium"
+                          style={{ color: isOwned ? 'var(--tint-game-fg)' : 'var(--text-secondary)' }}
+                        >
+                          {isOwned ? 'Unlocked' : post.price > 0 ? formatPrice(post.price) : 'Free'}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>{timeAgo(post.createdAt)}</span>
                       </span>
                       <span
-                        className="inline-flex shrink-0 items-center gap-1 font-semibold"
+                        className="inline-flex shrink-0 items-center gap-1 text-[11px] font-semibold"
                         style={{ color: 'var(--accent-brand)' }}
                       >
                         {post.productType === 'game' ? 'Play' : 'Open'}
