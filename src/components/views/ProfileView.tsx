@@ -6,6 +6,8 @@ import {
   Gamepad2,
   GraduationCap,
   Heart,
+  LayoutGrid,
+  List,
   Loader2,
   LockOpen,
   LogOut,
@@ -43,6 +45,22 @@ export function ProfileView({
   const [libraryTab, setLibraryTab] = useState<'authored' | 'purchased' | 'saved' | 'liked'>(
     isCreator ? 'authored' : 'purchased'
   );
+  const PROFILE_LAYOUT_KEY = 'companion_profile_layout';
+  const [viewLayout, setViewLayout] = useState<'grid' | 'list'>(() => {
+    try {
+      return window.localStorage.getItem(PROFILE_LAYOUT_KEY) === 'list' ? 'list' : 'grid';
+    } catch {
+      return 'grid';
+    }
+  });
+  const handleSetLayout = (next: 'grid' | 'list') => {
+    setViewLayout(next);
+    try {
+      window.localStorage.setItem(PROFILE_LAYOUT_KEY, next);
+    } catch {
+      // Ignore storage error
+    }
+  };
   const [catalogPosts, setCatalogPosts] = useState<Post[]>([]);
   const [loadingCatalog, setLoadingCatalog] = useState(false);
 
@@ -113,8 +131,8 @@ export function ProfileView({
 
   return (
     <div className="mx-auto max-w-5xl px-4 py-6 sm:px-6 lg:py-8">
-      {/* Compact Bento Identity + Inline Metrics Tile */}
-      <section className="bento-tile p-5 sm:p-6">
+      {/* Borderless, shadowless 5px Profile Hero */}
+      <section className="rounded-[5px] p-5 sm:p-6" style={{ backgroundColor: 'var(--bg-surface)' }}>
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
           <div className="flex items-center gap-3.5">
             {user?.avatarUrl ? (
@@ -274,12 +292,47 @@ export function ProfileView({
             })}
           </div>
 
-          {loadingCatalog && (
-            <span className="inline-flex items-center gap-1.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              Syncing vault…
-            </span>
-          )}
+          <div className="flex items-center gap-2">
+            {loadingCatalog && (
+              <span className="inline-flex items-center gap-1.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                Syncing…
+              </span>
+            )}
+            <div
+              className="inline-flex items-center gap-0.5 rounded-[5px] p-0.5"
+              style={{ backgroundColor: 'var(--bg-muted)' }}
+              role="group"
+              aria-label="Profile post layout"
+            >
+              <button
+                type="button"
+                onClick={() => handleSetLayout('grid')}
+                aria-pressed={viewLayout === 'grid'}
+                title="Grid view"
+                className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-[5px] transition-colors"
+                style={{
+                  backgroundColor: viewLayout === 'grid' ? 'var(--bg-surface)' : 'transparent',
+                  color: viewLayout === 'grid' ? 'var(--text-primary)' : 'var(--text-secondary)',
+                }}
+              >
+                <LayoutGrid className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSetLayout('list')}
+                aria-pressed={viewLayout === 'list'}
+                title="List view"
+                className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-[5px] transition-colors"
+                style={{
+                  backgroundColor: viewLayout === 'list' ? 'var(--bg-surface)' : 'transparent',
+                  color: viewLayout === 'list' ? 'var(--text-primary)' : 'var(--text-secondary)',
+                }}
+              >
+                <List className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -339,7 +392,13 @@ export function ProfileView({
             )}
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div
+            className={
+              viewLayout === 'list'
+                ? 'flex flex-col gap-2.5'
+                : 'grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3'
+            }
+          >
             {activeList.map((post) => {
               const meta = productTypeMeta(post.productType);
               const isOwned = post.hasPurchased && post.price > 0;
@@ -350,15 +409,81 @@ export function ProfileView({
                   ? { bg: 'var(--tint-lesson-bg)', fg: 'var(--tint-lesson-fg)' }
                   : { bg: 'var(--tint-article-bg)', fg: 'var(--tint-article-fg)' };
 
+              if (viewLayout === 'grid') {
+                return (
+                  <button
+                    key={post.id}
+                    type="button"
+                    onClick={() => onOpenPost(post)}
+                    className="bento-tile bento-tile-interactive group flex h-full flex-col overflow-hidden text-left"
+                  >
+                    <div className="p-2 pb-0">
+                      <div className="relative overflow-hidden rounded-[5px]">
+                        <CoverMedia
+                          src={post.coverImage}
+                          alt={post.title}
+                          title={post.title}
+                          category={post.category}
+                          thumbnailStyle={post.thumbnailStyle}
+                          className="aspect-[16/10] w-full transition-transform duration-500 group-hover:scale-[1.03]"
+                        />
+                        <span
+                          className="bento-pill absolute top-2 right-2 font-mono text-[10px] backdrop-blur-md"
+                          style={{
+                            backgroundColor: isOwned ? 'var(--tint-game-bg)' : 'color-mix(in srgb, var(--bg-surface) 90%, transparent)',
+                            color: isOwned ? 'var(--tint-game-fg)' : 'var(--text-primary)',
+                          }}
+                        >
+                          {isOwned ? 'Unlocked' : formatPrice(post.price)}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex flex-1 flex-col justify-between p-3.5">
+                      <div>
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className="bento-pill text-[10px]"
+                            style={{ backgroundColor: typeTint.bg, color: typeTint.fg }}
+                          >
+                            {meta.label}
+                          </span>
+                          {post.status === 'private' && (
+                            <span
+                              className="bento-pill text-[10px]"
+                              style={{ backgroundColor: 'var(--tint-amber-bg)', color: 'var(--tint-amber-fg)' }}
+                            >
+                              Draft
+                            </span>
+                          )}
+                        </div>
+                        <p
+                          className="mt-2 line-clamp-2 font-serif text-[15px] font-bold leading-snug"
+                          style={{ color: 'var(--text-primary)' }}
+                        >
+                          {post.title}
+                        </p>
+                      </div>
+                      <div className="mt-3 flex items-center justify-between text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                        <span>{timeAgo(post.createdAt)}</span>
+                        <span className="inline-flex items-center gap-1 font-semibold" style={{ color: 'var(--accent-brand)' }}>
+                          {post.productType === 'game' ? 'Play' : 'Open'}
+                          <ArrowRight className="h-3 w-3 transition-transform group-hover:translate-x-0.5" />
+                        </span>
+                      </div>
+                    </div>
+                  </button>
+                );
+              }
+
               return (
                 <button
                   key={post.id}
                   type="button"
                   onClick={() => onOpenPost(post)}
-                  className="bento-tile bento-tile-interactive group flex items-center gap-3.5 p-3 text-left"
+                  className="bento-tile bento-tile-interactive group flex items-center gap-3.5 p-2.5 text-left"
                 >
                   <div
-                    className="h-20 w-28 shrink-0 overflow-hidden rounded-2xl"
+                    className="h-16 w-24 shrink-0 overflow-hidden rounded-[5px]"
                     style={{ border: '1px solid var(--border-hairline)' }}
                   >
                     <CoverMedia
@@ -394,13 +519,13 @@ export function ProfileView({
                       </span>
                     </div>
                     <p
-                      className="mt-1.5 truncate font-serif text-[15px] font-bold"
+                      className="mt-1 truncate font-serif text-[15px] font-bold"
                       style={{ color: 'var(--text-primary)' }}
                     >
                       {post.title}
                     </p>
                     <div
-                      className="mt-1 flex items-center justify-between text-[11px]"
+                      className="mt-0.5 flex items-center justify-between text-[11px]"
                       style={{ color: 'var(--text-secondary)' }}
                     >
                       <span className="truncate">

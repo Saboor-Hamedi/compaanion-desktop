@@ -47,8 +47,19 @@ function CompanionShell() {
   const [route, setRoute] = useState<NavRoute>('feed');
   const [selectedPost, setSelectedPost] = useState<Post | null>(null);
 
-  const [posts, setPosts] = useState<Post[]>([]);
-  const [loadingPosts, setLoadingPosts] = useState(true);
+  const FEED_CACHE_KEY = 'companion_cached_feed_v1';
+  const [posts, setPosts] = useState<Post[]>(() => {
+    try {
+      const raw = window.localStorage.getItem(FEED_CACHE_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw) as Post[];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+  const [loadingPosts, setLoadingPosts] = useState(() => posts.length === 0);
+  const [feedError, setFeedError] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(false);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
@@ -128,7 +139,8 @@ function CompanionShell() {
       if (opts?.append) {
         setLoadingMore(true);
       } else {
-        setLoadingPosts(true);
+        setFeedError(false);
+        setLoadingPosts((prev) => prev || posts.length === 0);
       }
       try {
         const res = await api.listPosts({
@@ -141,18 +153,23 @@ function CompanionShell() {
         setPosts((prev) => (opts?.append ? [...prev, ...res.posts] : res.posts));
         setHasMore(res.hasMore);
         setNextCursor(res.nextCursor);
-      } catch (err) {
-        notify(
-          'Unable to load feed',
-          err instanceof Error ? err.message : 'Please try again shortly.',
-          'error'
-        );
+        setFeedError(false);
+        if (!opts?.append && activeCategory === 'All' && !searchQuery) {
+          try {
+            window.localStorage.setItem(FEED_CACHE_KEY, JSON.stringify(res.posts));
+          } catch {
+            // Ignore quota errors
+          }
+        }
+      } catch {
+        setFeedError(true);
       } finally {
         setLoadingPosts(false);
         setLoadingMore(false);
       }
     },
-    [activeCategory, notify, searchQuery, user]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [activeCategory, searchQuery, user]
   );
 
   useEffect(() => {
@@ -568,6 +585,8 @@ function CompanionShell() {
           <FeedView
             posts={posts}
             loading={loadingPosts}
+            connectionError={feedError && posts.length === 0}
+            onRetry={() => fetchFeed()}
             hasMore={hasMore}
             loadingMore={loadingMore}
             activeCategory={activeCategory}

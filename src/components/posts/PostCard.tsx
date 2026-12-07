@@ -209,10 +209,10 @@ export function PostCard({
       onClick={() => onOpen(post)}
       className="bento-tile bento-tile-interactive group flex h-full flex-col overflow-hidden"
     >
-      {/* Inset Soft Bento Media Frame */}
-      <div className="p-2.5 pb-0">
+      {/* Inset 5px Media Frame */}
+      <div className="p-2 pb-0">
         <div
-          className="relative overflow-hidden rounded-[15px]"
+          className="relative overflow-hidden rounded-[5px]"
           style={{ border: '1px solid var(--border-hairline)' }}
         >
           <CoverMedia

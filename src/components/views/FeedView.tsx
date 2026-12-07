@@ -32,6 +32,8 @@ const FEED_CATEGORY_ICONS: Record<string, React.ComponentType<{ className?: stri
 interface FeedViewProps {
   posts: Post[];
   loading: boolean;
+  connectionError?: boolean;
+  onRetry?: () => void;
   hasMore: boolean;
   loadingMore: boolean;
   activeCategory: string;
@@ -50,6 +52,8 @@ interface FeedViewProps {
 export function FeedView({
   posts,
   loading,
+  connectionError = false,
+  onRetry,
   hasMore,
   loadingMore,
   activeCategory,
@@ -302,6 +306,24 @@ export function FeedView({
             ))}
           </div>
         </>
+      ) : connectionError && posts.length === 0 ? (
+        <div className="bento-tile mt-10 px-6 py-14 text-center">
+          <h2 className="font-serif text-xl font-bold" style={{ color: 'var(--text-primary)' }}>
+            Waking up Companion…
+          </h2>
+          <p className="mx-auto mt-2 max-w-md text-sm" style={{ color: 'var(--text-secondary)' }}>
+            The server took a little longer to respond. Tap below to reconnect immediately.
+          </p>
+          {onRetry && (
+            <button
+              type="button"
+              onClick={onRetry}
+              className="bento-btn-primary mt-5 h-9 cursor-pointer px-5 text-xs"
+            >
+              Reconnect Now
+            </button>
+          )}
+        </div>
       ) : posts.length === 0 ? (
         <div
           className="mt-10 rounded-xl border px-6 py-16 text-center"
@@ -351,7 +373,7 @@ export function FeedView({
           {leadPost && (
             <article
               onClick={() => onOpenPost(leadPost)}
-              className="group relative h-[270px] cursor-pointer overflow-hidden rounded-2xl sm:h-[340px] lg:h-[380px]"
+              className="group relative h-[270px] cursor-pointer overflow-hidden rounded-[5px] sm:h-[340px] lg:h-[380px]"
               style={{ backgroundColor: 'var(--bg-muted)' }}
             >
               <img

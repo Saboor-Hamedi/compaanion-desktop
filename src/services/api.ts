@@ -79,6 +79,12 @@ export function setStoredSessionUser(user: UserProfile | null) {
   }
 }
 
+const GET_RETRY_DELAYS_MS = [700, 1600, 3000];
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers);
   if (memoryToken && !headers.has('Authorization')) {
@@ -88,9 +94,43 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
     headers.set('Content-Type', 'application/json');
   }
 
+  const method = (options.method || 'GET').toUpperCase();
+  const canRetry = method === 'GET' && !options.signal;
+  const maxAttempts = canRetry ? GET_RETRY_DELAYS_MS.length + 1 : 1;
+
   const baseUrl = resolveApiBaseUrl();
   const targetUrl = url.startsWith('http') ? url : `${baseUrl}${url}`;
-  const res = await fetch(targetUrl, { ...options, headers });
+
+  let res: Response | null = null;
+  let lastNetworkError: unknown = null;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      const candidate = await fetch(targetUrl, { ...options, headers });
+      if (canRetry && (candidate.status === 502 || candidate.status === 503 || candidate.status === 504) && attempt < maxAttempts - 1) {
+        await sleep(GET_RETRY_DELAYS_MS[attempt]);
+        continue;
+      }
+      res = candidate;
+      break;
+    } catch (err) {
+      lastNetworkError = err;
+      if (attempt < maxAttempts - 1) {
+        await sleep(GET_RETRY_DELAYS_MS[attempt]);
+        continue;
+      }
+    }
+  }
+
+  if (!res) {
+    const err = new Error(
+      'Unable to reach Companion right now. The server may still be waking up — please retry in a moment.'
+    ) as Error & { status?: number; cause?: unknown };
+    err.status = 0;
+    err.cause = lastNetworkError;
+    throw err;
+  }
+
   const text = await res.text();
   let data: Record<string, unknown> = {};
   try {

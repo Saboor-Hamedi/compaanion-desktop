@@ -109,6 +109,7 @@ export function usePostAudio(title: string, content: string) {
   const [status, setStatus] = useState<'idle' | 'loading' | 'playing' | 'paused' | 'unsupported'>('idle');
   const [speedIndex, setSpeedIndex] = useState(1);
   const [chunkIndex, setChunkIndex] = useState(0);
+  const [chunkFraction, setChunkFraction] = useState(0);
   const [voice, setVoiceState] = useState<string>(readSavedVoice);
 
   const isPlayingRef = useRef(false);
@@ -139,6 +140,7 @@ export function usePostAudio(title: string, content: string) {
     abortRef.current = null;
     if (audioRef.current) {
       audioRef.current.pause();
+      audioRef.current.ontimeupdate = null;
       audioRef.current.onended = null;
       audioRef.current.onerror = null;
       audioRef.current.src = '';
@@ -157,6 +159,7 @@ export function usePostAudio(title: string, content: string) {
     isPlayingRef.current = false;
     chunkRef.current = 0;
     setChunkIndex(0);
+    setChunkFraction(0);
     prefetchedRef.current = null;
     cleanupAudio();
     setStatus(supported ? 'idle' : 'unsupported');
@@ -252,12 +255,21 @@ export function usePostAudio(title: string, content: string) {
         const audio = new Audio(blobUrl);
         audio.playbackRate = speedRef.current;
         audioRef.current = audio;
+        setChunkFraction(0);
+
+        audio.ontimeupdate = () => {
+          if (!isPlayingRef.current) return;
+          if (Number.isFinite(audio.duration) && audio.duration > 0) {
+            setChunkFraction(Math.min(1, Math.max(0, audio.currentTime / audio.duration)));
+          }
+        };
 
         audio.onended = () => {
           if (!isPlayingRef.current) return;
           const next = index + 1;
           chunkRef.current = next;
           setChunkIndex(next);
+          setChunkFraction(0);
           if (next < chunks.length) {
             void playChunk(next);
           } else {
@@ -345,7 +357,10 @@ export function usePostAudio(title: string, content: string) {
     [playChunk]
   );
 
-  const progress = chunks.length > 0 ? Math.min(100, Math.round((chunkIndex / chunks.length) * 100)) : 0;
+  const progress =
+    chunks.length > 0 && status !== 'idle'
+      ? Math.min(100, Math.max(0, ((chunkIndex + chunkFraction) / chunks.length) * 100))
+      : 0;
 
   return {
     supported,

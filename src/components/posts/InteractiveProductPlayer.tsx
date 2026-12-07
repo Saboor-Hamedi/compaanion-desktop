@@ -281,11 +281,11 @@ export function InteractiveProductPlayer({
       aria-label="Interactive product player and protected downloads"
       className="mt-6 space-y-4"
     >
-      {/* Interactive HTML5 / Game Stage */}
+      {/* Interactive HTML5 / Game Stage — crisp 5px studio browser */}
       {(interactiveAssets.length > 0 || safeGameUrl) && (
         <div
-          className={`overflow-hidden rounded-xl border ${
-            expanded ? 'fixed inset-4 z-50 flex flex-col shadow-2xl' : ''
+          className={`overflow-hidden rounded-[5px] border ${
+            expanded ? 'fixed inset-3 z-50 flex flex-col shadow-2xl' : ''
           }`}
           style={{
             backgroundColor: 'var(--bg-surface)',
@@ -293,8 +293,11 @@ export function InteractiveProductPlayer({
           }}
         >
           <div
-            className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2.5"
-            style={{ borderColor: 'var(--border-hairline)' }}
+            className="flex flex-wrap items-center justify-between gap-2 border-b px-3.5 py-2"
+            style={{
+              borderColor: 'var(--border-hairline)',
+              backgroundColor: 'var(--bg-muted)',
+            }}
           >
             <div className="flex items-center gap-2 text-xs font-semibold">
               <Sparkles className="h-3.5 w-3.5" style={{ color: accentColor }} />
@@ -334,10 +337,10 @@ export function InteractiveProductPlayer({
                 onClick={() => setReloadNonce((n) => n + 1)}
                 title="Restart interactive module"
                 aria-label="Restart interactive module"
-                className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border transition-opacity hover:opacity-80"
+                className="inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-[5px] border transition-colors hover:bg-[var(--bg-surface)]"
                 style={{
                   borderColor: 'var(--border-hairline)',
-                  color: 'var(--text-secondary)',
+                  color: 'var(--text-primary)',
                 }}
               >
                 <RotateCcw className="h-3.5 w-3.5" />
@@ -348,13 +351,14 @@ export function InteractiveProductPlayer({
                 onClick={() => setExpanded((v) => !v)}
                 title={expanded ? 'Exit full view' : 'Expand player'}
                 aria-label={expanded ? 'Exit full view' : 'Expand player'}
-                className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-md border transition-opacity hover:opacity-80"
+                className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-[5px] border px-2 text-[11px] font-semibold transition-colors hover:bg-[var(--bg-surface)]"
                 style={{
                   borderColor: 'var(--border-hairline)',
-                  color: 'var(--text-secondary)',
+                  color: 'var(--text-primary)',
                 }}
               >
                 {expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+                <span className="hidden sm:inline">{expanded ? 'Exit' : 'Expand'}</span>
               </button>
             </div>
           </div>

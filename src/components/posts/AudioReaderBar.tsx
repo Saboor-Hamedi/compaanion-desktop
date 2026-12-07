@@ -1,21 +1,20 @@
 import React from 'react';
 import { Headphones, Loader2, Pause, Play, Square } from 'lucide-react';
 import { usePostAudio } from '../../hooks/usePostAudio.ts';
-import { BentoSelect } from '../ui/BentoSelect.tsx';
 
 interface AudioReaderBarProps {
   title: string;
   content: string;
 }
 
+/**
+ * Clean single-voice Neural Audio Reader with accurate real-time 0% -> 100% progress.
+ */
 export function AudioReaderBar({ title, content }: AudioReaderBarProps) {
   const {
     supported,
     status,
     speed,
-    voice,
-    setVoice,
-    voices,
     progress,
     estimatedMinutes,
     speechLang,
@@ -33,14 +32,14 @@ export function AudioReaderBar({ title, content }: AudioReaderBarProps) {
   const isActive = status === 'playing' || status === 'paused' || status === 'loading';
 
   return (
-    <div className="bento-tile my-6 px-4 py-3.5">
+    <div className="bento-tile my-6 px-4 py-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
           <button
             type="button"
             onClick={togglePlay}
-            aria-label={isPlaying ? 'Pause audio narration' : 'Listen with neural voice'}
-            className="bento-btn-primary h-10 w-10 cursor-pointer p-0"
+            aria-label={isPlaying ? 'Pause audio narration' : 'Listen to article'}
+            className="bento-btn-primary h-9 w-9 cursor-pointer rounded-[5px] p-0"
           >
             {isLoading ? (
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -52,42 +51,30 @@ export function AudioReaderBar({ title, content }: AudioReaderBarProps) {
           </button>
 
           <div>
-            <div className="flex items-center gap-2 text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
+            <div className="flex items-center gap-1.5 text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
               <Headphones className="h-3.5 w-3.5" style={{ color: 'var(--accent-brand)' }} />
               <span>
                 {isLoading
-                  ? 'Preparing neural voice…'
+                  ? 'Preparing voice…'
                   : isPlaying
-                  ? 'Listening with Neural Voice'
+                  ? 'Listening'
                   : status === 'paused'
-                  ? 'Narration paused'
-                  : 'Listen with Neural Voice'}
+                  ? 'Paused'
+                  : 'Listen to edition'}
               </span>
             </div>
-            <p className="font-mono text-xs tabular-nums" style={{ color: 'var(--text-secondary)' }}>
-              {estimatedMinutes} min audio · {speechLang} · {speed.toFixed(2).replace(/\.00$/, '.0')}x
+            <p className="font-mono text-[11px] tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+              {estimatedMinutes} min · {speechLang} · {speed.toFixed(2).replace(/\.00$/, '.0')}x
+              {isActive ? ` · ${Math.round(progress)}%` : ''}
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <BentoSelect
-            ariaLabel="Select neural voice"
-            size="sm"
-            value={voice}
-            onChange={(next) => setVoice(next)}
-            options={voices.map((v) => ({
-              value: v.id,
-              label: v.label,
-            }))}
-            align="right"
-            className="max-w-[200px]"
-          />
-
+        <div className="flex items-center gap-1.5">
           <button
             type="button"
             onClick={cycleSpeed}
-            className="bento-btn-soft cursor-pointer px-3 py-1.5 font-mono text-xs tabular-nums"
+            className="bento-btn-soft h-8 cursor-pointer rounded-[5px] px-2.5 font-mono text-xs tabular-nums"
           >
             {speed}x
           </button>
@@ -96,7 +83,7 @@ export function AudioReaderBar({ title, content }: AudioReaderBarProps) {
               type="button"
               onClick={stop}
               aria-label="Stop narration"
-              className="bento-btn-soft h-8 w-8 cursor-pointer p-0"
+              className="bento-btn-soft h-8 w-8 cursor-pointer rounded-[5px] p-0"
               style={{ color: 'var(--text-secondary)' }}
             >
               <Square className="h-3.5 w-3.5" />
@@ -111,9 +98,9 @@ export function AudioReaderBar({ title, content }: AudioReaderBarProps) {
           style={{ backgroundColor: 'var(--bg-muted)' }}
         >
           <div
-            className="h-full transition-all duration-200"
+            className="h-full transition-[width] duration-200 ease-linear"
             style={{
-              width: `${Math.max(4, progress)}%`,
+              width: `${progress}%`,
               backgroundColor: 'var(--accent-brand)',
             }}
           />

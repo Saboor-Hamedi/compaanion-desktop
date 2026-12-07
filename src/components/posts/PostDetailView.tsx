@@ -131,9 +131,8 @@ export function PostDetailView({
         focusMode ? 'max-w-2xl' : 'max-w-3xl'
       }`}
     >
-      {/* Mobile-style Integrated Editorial Hero — zero heavy shadow or thick border,
-          with Back, Focus, Edit, Delete, title, and actions subtly built inside. */}
-      <header className="relative overflow-hidden rounded-2xl" style={{ backgroundColor: 'var(--bg-muted)' }}>
+      {/* Mobile-style Integrated Editorial Hero — unified 5px radius, zero border or shadow */}
+      <header className="relative overflow-hidden rounded-[5px]" style={{ backgroundColor: 'var(--bg-muted)' }}>
         <div className="relative h-[280px] w-full sm:h-[340px]">
           <CoverMedia
             src={post.coverImage}
@@ -283,7 +282,7 @@ export function PostDetailView({
               type="button"
               onClick={() => setLightboxIndex(idx + 1)}
               aria-label={`View screenshot ${idx + 2}`}
-              className="h-14 w-24 cursor-pointer overflow-hidden rounded-xl transition-opacity hover:opacity-85"
+              className="h-14 w-24 cursor-pointer overflow-hidden rounded-[5px] transition-opacity hover:opacity-85"
             >
               <img
                 src={img}
