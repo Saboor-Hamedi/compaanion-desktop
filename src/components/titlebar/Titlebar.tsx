@@ -77,9 +77,6 @@ export function Titlebar({
     <header className={`app-titlebar${isMac && tauri ? ' is-mac' : ''}`}>
       <div className="titlebar-left">
         <div className="titlebar-brand">
-          <span className="titlebar-mark" aria-hidden="true">
-            C
-          </span>
           <span className="titlebar-wordmark">Companion</span>
         </div>
         <span className="titlebar-divider" aria-hidden="true" />

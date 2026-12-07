@@ -1,11 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ArrowRight,
-  CircleHelp,
   Clock,
   LayoutGrid,
-  Library,
-  Lightbulb,
   MessagesSquare,
   NotebookPen,
   Search,
@@ -24,9 +21,6 @@ const FEED_CATEGORY_ICONS: Record<string, React.ComponentType<{ className?: stri
   All: LayoutGrid,
   'Study Notes': NotebookPen,
   Discussion: MessagesSquare,
-  Question: CircleHelp,
-  Resources: Library,
-  Tips: Lightbulb,
 };
 
 interface FeedViewProps {

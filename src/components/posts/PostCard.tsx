@@ -33,23 +33,6 @@ function getProductTint(type: ProductType): { bg: string; fg: string } {
   }
 }
 
-function getCategoryTint(category?: string): { bg: string; fg: string } {
-  const key = (category || '').toLowerCase();
-  if (key.includes('study') || key.includes('tips')) {
-    return { bg: 'var(--tint-amber-bg)', fg: 'var(--tint-amber-fg)' };
-  }
-  if (key.includes('resource')) {
-    return { bg: 'var(--tint-game-bg)', fg: 'var(--tint-game-fg)' };
-  }
-  if (key.includes('question')) {
-    return { bg: 'var(--tint-lesson-bg)', fg: 'var(--tint-lesson-fg)' };
-  }
-  if (key.includes('discussion')) {
-    return { bg: 'var(--tint-rose-bg)', fg: 'var(--tint-rose-fg)' };
-  }
-  return { bg: 'var(--tint-article-bg)', fg: 'var(--tint-article-fg)' };
-}
-
 export function PostCard({
   post,
   variant = 'grid',
@@ -61,7 +44,6 @@ export function PostCard({
 }: PostCardProps) {
   const typeMeta = productTypeMeta(post.productType);
   const typeTint = getProductTint(post.productType);
-  const catTint = getCategoryTint(post.category);
   const isPaidLocked = post.price > 0 && !post.hasPurchased;
   const hasVideo = Boolean(extractYouTubeId(post.youtubeUrl));
   const readTime = estimateReadingTime(post.content);
@@ -112,12 +94,6 @@ export function PostCard({
         <div className="flex flex-col justify-between p-4 sm:p-6 lg:col-span-5">
           <div>
             <div className="flex flex-wrap items-center gap-1.5">
-              <span
-                className="bento-pill"
-                style={{ backgroundColor: catTint.bg, color: catTint.fg }}
-              >
-                {post.category || 'Editorial'}
-              </span>
               {post.productType !== 'article' && (
                 <span
                   className="bento-pill uppercase"
@@ -294,12 +270,6 @@ export function PostCard({
       <div className="flex flex-1 flex-col justify-between p-4 pt-3.5">
         <div>
           <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-            <span
-              className="bento-pill"
-              style={{ backgroundColor: catTint.bg, color: catTint.fg }}
-            >
-              {post.category || 'Post'}
-            </span>
             <span style={{ color: 'var(--text-secondary)' }}>
               {post.productType === 'game' ? 'Interactive' : readTime}
             </span>

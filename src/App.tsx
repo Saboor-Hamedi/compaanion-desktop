@@ -7,7 +7,6 @@ import { Titlebar } from './components/titlebar/Titlebar.tsx';
 import { PayPalCheckoutModal } from './components/payments/PayPalCheckoutModal.tsx';
 import { PostCreatorModal } from './components/posts/PostCreatorModal.tsx';
 import { PostDetailView } from './components/posts/PostDetailView.tsx';
-import { DesktopDownloadBanner } from './components/ui/DesktopDownloadBanner.tsx';
 import { ErrorBoundary } from './components/ui/ErrorBoundary.tsx';
 import { ToastContainer } from './components/ui/ToastContainer.tsx';
 import { AiTutorView } from './components/views/AiTutorView.tsx';
@@ -16,6 +15,7 @@ import { FeedView } from './components/views/FeedView.tsx';
 import { ProfileView } from './components/views/ProfileView.tsx';
 import { SettingsView } from './components/views/SettingsView.tsx';
 import { StoreView } from './components/views/StoreView.tsx';
+import { WorkView } from './components/views/WorkView.tsx';
 import { AuthProvider, useAuth } from './context/AuthContext.tsx';
 import { NotificationProvider, useNotifications } from './context/NotificationContext.tsx';
 import { ThemeProvider, useTheme } from './context/ThemeContext.tsx';
@@ -34,6 +34,7 @@ import {
   type PendingDesktopUpdate,
 } from './services/desktop.ts';
 import type { Post, ReadingTheme } from './types/index.ts';
+import { getOfflinePost, removeOfflinePost, saveOfflinePost } from './utils/offlineCache.ts';
 import { loadBookmarkedPostIds, toggleBookmarkPostId } from './utils/posts.ts';
 import type { StoreFilter } from './utils/products.ts';
 import { canManagePosts, isAdmin } from './utils/roles.ts';
@@ -68,6 +69,23 @@ function CompanionShell() {
   const [storeFilter, setStoreFilter] = useState<StoreFilter>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [bookmarkedIds, setBookmarkedIds] = useState<string[]>(loadBookmarkedPostIds);
+  const inFlightLikesRef = useRef<Set<string>>(new Set());
+
+  // Hydrate server-synced bookmarks when signed in
+  useEffect(() => {
+    if (!user) return;
+    let active = true;
+    api
+      .getMyLibrary()
+      .then((lib) => {
+        if (!active || !Array.isArray(lib.savedIds) || lib.savedIds.length === 0) return;
+        setBookmarkedIds((prev) => Array.from(new Set([...lib.savedIds, ...prev])));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [user]);
 
   const [composerOpen, setComposerOpen] = useState(false);
   const [editingPost, setEditingPost] = useState<Post | null>(null);
@@ -286,6 +304,8 @@ function CompanionShell() {
     ? 'Reading'
     : route === 'store'
     ? 'Store'
+    : route === 'work'
+    ? 'Work'
     : route === 'ai'
     ? 'AI Reading Tutor'
     : route === 'profile'
@@ -443,7 +463,8 @@ function CompanionShell() {
   }, [cycleTheme, handleCheckForUpdates, navigate, openComposerIfAllowed]);
 
   const openPost = async (post: Post) => {
-    setSelectedPost(post);
+    const offlineCopy = getOfflinePost(post.id);
+    setSelectedPost(offlineCopy && !offlineCopy.isPreview ? offlineCopy : post);
     // Detail view is shared by the feed and the store; keep the user in the
     // section they opened the product from.
     setRoute((prev) => (prev === 'store' ? 'store' : 'feed'));
@@ -451,18 +472,31 @@ function CompanionShell() {
     try {
       const fresh = await api.getPost(post.id);
       setSelectedPost(fresh);
+      if (fresh.isPreview) {
+        removeOfflinePost(post.id);
+      } else {
+        saveOfflinePost(fresh);
+      }
     } catch {
-      // Keep cached copy if offline
+      // Keep cached/offline copy if offline
     }
   };
 
   const openPostById = async (postId: string) => {
+    const offlineCopy = getOfflinePost(postId);
     try {
       const post = await api.getPost(postId);
       setSelectedPost(post);
+      if (!post.isPreview) saveOfflinePost(post);
       setRoute('feed');
       scrollToTop();
     } catch {
+      if (offlineCopy) {
+        setSelectedPost(offlineCopy);
+        setRoute('feed');
+        scrollToTop();
+        return;
+      }
       notify('Article unavailable', 'Could not open the requested post.', 'error');
     }
   };
@@ -474,6 +508,10 @@ function CompanionShell() {
       setSelectedPost(null);
       return;
     }
+
+    // Per-post in-flight coalescing prevents overlapping toggles from racing
+    if (inFlightLikesRef.current.has(post.id)) return;
+    inFlightLikesRef.current.add(post.id);
 
     // Instant optimistic update so liking feels lightweight and zero-latency
     const wasLiked = Boolean(post.isLiked);
@@ -507,12 +545,24 @@ function CompanionShell() {
       setSelectedPost((prev) =>
         prev && prev.id === post.id ? { ...prev, isLiked: wasLiked, likes: post.likes } : prev
       );
+    } finally {
+      inFlightLikesRef.current.delete(post.id);
     }
   };
 
   const handleToggleBookmark = (post: Post) => {
     const res = toggleBookmarkPostId(post.id);
     setBookmarkedIds(res.ids);
+    if (user) {
+      api
+        .toggleBookmark(post.id)
+        .then((srv) => {
+          if (srv.persisted) {
+            setBookmarkedIds(srv.ids);
+          }
+        })
+        .catch(() => {});
+    }
   };
 
   const handleShare = async (post: Post) => {
@@ -531,6 +581,7 @@ function CompanionShell() {
 
   const handleDeletePost = async (post: Post) => {
     await api.deletePost(post.id);
+    removeOfflinePost(post.id);
     setPosts((prev) => prev.filter((p) => p.id !== post.id));
     setSelectedPost(null);
     notify('Post deleted', `"${post.title}" has been removed.`, 'info');
@@ -676,6 +727,8 @@ function CompanionShell() {
               setComposerOpen(true);
             }}
           />
+        ) : route === 'work' ? (
+          <WorkView />
         ) : route === 'ai' && isAdmin(user) ? (
           <AiTutorView onOpenPostById={openPostById} onBack={() => navigate('feed')} />
         ) : route === 'profile' ? (
@@ -715,7 +768,6 @@ function CompanionShell() {
         }}
       >
         <div className="mx-auto max-w-6xl space-y-6 px-4 sm:px-6 lg:px-8">
-          <DesktopDownloadBanner />
           <div className="flex flex-col items-center justify-between gap-4 text-xs sm:flex-row">
           <span className="font-serif text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
             Companion
@@ -726,6 +778,9 @@ function CompanionShell() {
             </button>
             <button type="button" onClick={() => navigate('store')} className="cursor-pointer hover:underline">
               Store
+            </button>
+            <button type="button" onClick={() => navigate('work')} className="cursor-pointer hover:underline">
+              Work
             </button>
             {isAdmin(user) && (
               <button type="button" onClick={() => navigate('ai')} className="cursor-pointer hover:underline">

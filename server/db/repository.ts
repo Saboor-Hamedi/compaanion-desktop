@@ -51,6 +51,20 @@ function isMissingYoutubeColumnError(err: { code?: string; message?: string } | 
 }
 
 let productColumnsCache: boolean | null = null;
+let bookmarksTableCache: boolean | null = null;
+
+async function supportsBookmarksTable(): Promise<boolean> {
+  if (!isSupabaseConfigured()) return true;
+  if (bookmarksTableCache !== null) return bookmarksTableCache;
+  try {
+    const supabase = getSupabaseClient();
+    const { error } = await supabase.from('bookmarks').select('post_id').limit(1);
+    bookmarksTableCache = !error;
+    return bookmarksTableCache;
+  } catch {
+    return false;
+  }
+}
 
 /** Probes once whether the product-model migration has been applied. */
 async function supportsProductColumns(): Promise<boolean> {
@@ -1375,6 +1389,350 @@ export const repository = {
       mostPurchasedPosts,
       topLikedPosts,
       recentUsers,
+    };
+  },
+
+  /**
+   * Immediately revokes a buyer's access when PayPal sends a refund or chargeback
+   * reversal webhook (`PAYMENT.CAPTURE.REFUNDED` / `PAYMENT.CAPTURE.REVERSED`).
+   * Because every entitlement check requires `payment_status = 'completed'`,
+   * flipping to `'refunded'` locks the post body, interactive game frames, and
+   * protected downloads immediately.
+   */
+  async revokePurchaseByPayPalIds(params: {
+    orderId?: string | null;
+    captureId?: string | null;
+    reason?: string;
+    rawPayload?: unknown;
+  }): Promise<{ revoked: boolean; userId?: string; postId?: string }> {
+    const orderId = params.orderId?.trim() || null;
+    const captureId = params.captureId?.trim() || null;
+    if (!orderId && !captureId) return { revoked: false };
+
+    const note = params.reason || 'Revoked via PayPal refund/reversal webhook';
+
+    if (isSupabaseConfigured()) {
+      const supabase = getSupabaseClient();
+      type RevokeRow = {
+        id: string;
+        user_id: string;
+        post_id: string;
+        amount_paid: number;
+        currency: string;
+      };
+      let row: RevokeRow | null = null;
+
+      if (captureId) {
+        const res = await supabase
+          .from('purchases')
+          .select('id, user_id, post_id, amount_paid, currency')
+          .eq('paypal_capture_id', captureId)
+          .maybeSingle();
+        if (res.data) row = res.data as unknown as RevokeRow;
+      }
+      if (!row && orderId) {
+        const res = await supabase
+          .from('purchases')
+          .select('id, user_id, post_id, amount_paid, currency')
+          .eq('paypal_order_id', orderId)
+          .maybeSingle();
+        if (res.data) row = res.data as unknown as RevokeRow;
+      }
+      if (!row) return { revoked: false };
+
+      await supabase
+        .from('purchases')
+        .update({ payment_status: 'refunded', note })
+        .eq('id', row.id);
+
+      await supabase.from('payment_transactions').insert({
+        purchase_id: row.id,
+        user_id: row.user_id,
+        post_id: row.post_id,
+        provider: 'paypal',
+        paypal_order_id: orderId,
+        paypal_capture_id: captureId,
+        amount: Number(row.amount_paid || 0),
+        currency: row.currency || 'USD',
+        status: 'refunded',
+        raw_payload: params.rawPayload ?? null,
+      });
+
+      return { revoked: true, userId: String(row.user_id), postId: String(row.post_id) };
+    }
+
+    const row = localStore.purchases.find(
+      (p) =>
+        (captureId && p.paypal_capture_id === captureId) ||
+        (orderId && p.paypal_order_id === orderId)
+    );
+    if (!row) return { revoked: false };
+    row.payment_status = 'refunded';
+    row.note = note;
+    row.updated_at = new Date().toISOString();
+    localStore.paymentTransactions.unshift({
+      id: localStore.nextId(),
+      purchase_id: row.id,
+      user_id: row.user_id,
+      post_id: row.post_id,
+      provider: 'paypal',
+      paypal_order_id: orderId,
+      paypal_capture_id: captureId,
+      payer_email: row.payer_email,
+      payer_name: row.payer_name,
+      amount: row.amount_paid,
+      currency: row.currency,
+      status: 'refunded',
+      raw_payload: params.rawPayload ?? null,
+      created_at: new Date().toISOString(),
+    });
+    return { revoked: true, userId: row.user_id, postId: row.post_id };
+  },
+
+  /**
+   * Looks up a purchase by PayPal order ID alone (used when the buyer scans a
+   * QR code on their phone and PayPal redirects the phone browser to /payment/success).
+   */
+  async findPurchaseByPayPalOrderId(orderId: string): Promise<{
+    userId: string;
+    postId: string;
+    expectedAmount: number;
+    status: string;
+    couponCode?: string;
+  } | null> {
+    const extractCoupon = (note?: string | null): string | undefined => {
+      if (!note) return undefined;
+      const m = note.match(/Coupon\s+([A-Z0-9_-]{3,32})/i);
+      return m ? m[1].toUpperCase() : undefined;
+    };
+
+    if (isSupabaseConfigured()) {
+      const supabase = getSupabaseClient();
+      const { data, error } = await supabase
+        .from('purchases')
+        .select('user_id, post_id, amount_paid, payment_status, note')
+        .eq('paypal_order_id', orderId)
+        .maybeSingle();
+      if (error || !data) return null;
+      const amount = Number(data.amount_paid);
+      if (!Number.isFinite(amount) || amount < 0) return null;
+      return {
+        userId: String(data.user_id),
+        postId: String(data.post_id),
+        expectedAmount: amount,
+        status: String(data.payment_status || 'pending'),
+        couponCode: extractCoupon(data.note as string | null),
+      };
+    }
+
+    const row = localStore.purchases.find((p) => p.paypal_order_id === orderId);
+    if (!row) return null;
+    return {
+      userId: row.user_id,
+      postId: row.post_id,
+      expectedAmount: row.amount_paid,
+      status: row.payment_status,
+      couponCode: extractCoupon(row.note),
+    };
+  },
+
+  /**
+   * Recovers a pending purchase row by PayPal order ID so checkout amounts and
+   * applied promo codes survive server restarts and multi-instance deployments.
+   */
+  async findPendingPurchaseByOrderId(
+    orderId: string,
+    userId: string,
+    postId: string
+  ): Promise<{ expectedAmount: number; couponCode?: string } | null> {
+    const extractCoupon = (note?: string | null): string | undefined => {
+      if (!note) return undefined;
+      const m = note.match(/Coupon\s+([A-Z0-9_-]{3,32})/i);
+      return m ? m[1].toUpperCase() : undefined;
+    };
+
+    if (isSupabaseConfigured()) {
+      const supabase = getSupabaseClient();
+      const { data, error } = await supabase
+        .from('purchases')
+        .select('amount_paid, note')
+        .eq('paypal_order_id', orderId)
+        .eq('user_id', userId)
+        .eq('post_id', postId)
+        .maybeSingle();
+      if (error || !data) return null;
+      const amount = Number(data.amount_paid);
+      if (!Number.isFinite(amount) || amount < 0) return null;
+      return {
+        expectedAmount: amount,
+        couponCode: extractCoupon(data.note as string | null),
+      };
+    }
+
+    const row = localStore.purchases.find(
+      (p) => p.paypal_order_id === orderId && p.user_id === userId && p.post_id === postId
+    );
+    if (!row) return null;
+    return {
+      expectedAmount: row.amount_paid,
+      couponCode: extractCoupon(row.note),
+    };
+  },
+
+  async listBookmarkedPostIds(userId: string): Promise<string[]> {
+    if (isSupabaseConfigured()) {
+      if (!(await supportsBookmarksTable())) return [];
+      const supabase = getSupabaseClient();
+      const { data, error } = await supabase
+        .from('bookmarks')
+        .select('post_id')
+        .eq('user_id', userId)
+        .order('created_at', { ascending: false })
+        .limit(200);
+      if (error) return [];
+      return (data ?? []).map((r) => String(r.post_id));
+    }
+    const prefix = `${userId}:`;
+    const ids: string[] = [];
+    for (const key of localStore.bookmarks) {
+      if (key.startsWith(prefix)) ids.push(key.slice(prefix.length));
+    }
+    return ids;
+  },
+
+  async toggleBookmark(
+    userId: string,
+    postId: string
+  ): Promise<{ isBookmarked: boolean; ids: string[]; persisted: boolean }> {
+    if (isSupabaseConfigured()) {
+      if (!(await supportsBookmarksTable())) {
+        return { isBookmarked: false, ids: [], persisted: false };
+      }
+      const supabase = getSupabaseClient();
+      const { data: existing } = await supabase
+        .from('bookmarks')
+        .select('post_id')
+        .eq('user_id', userId)
+        .eq('post_id', postId)
+        .maybeSingle();
+
+      if (existing) {
+        await supabase.from('bookmarks').delete().eq('user_id', userId).eq('post_id', postId);
+        const ids = await this.listBookmarkedPostIds(userId);
+        return { isBookmarked: false, ids, persisted: true };
+      }
+      await supabase.from('bookmarks').insert({ user_id: userId, post_id: postId });
+      const ids = await this.listBookmarkedPostIds(userId);
+      return { isBookmarked: true, ids, persisted: true };
+    }
+
+    const key = `${userId}:${postId}`;
+    const existed = localStore.bookmarks.has(key);
+    if (existed) {
+      localStore.bookmarks.delete(key);
+    } else {
+      localStore.bookmarks.add(key);
+    }
+    const ids = await this.listBookmarkedPostIds(userId);
+    return { isBookmarked: !existed, ids, persisted: true };
+  },
+
+  /**
+   * Single-call Profile Library loader: returns authored, owned (purchased),
+   * liked, and saved posts + bookmarked IDs without forcing the client to scan
+   * paginated global feed endpoints.
+   */
+  async getUserLibrary(
+    userId: string,
+    role: UserRole
+  ): Promise<{
+    authored: Post[];
+    owned: Post[];
+    liked: Post[];
+    saved: Post[];
+    savedIds: string[];
+  }> {
+    const canAuthor = role === 'admin' || role === 'manager';
+
+    if (isSupabaseConfigured()) {
+      const supabase = getSupabaseClient();
+      const [purchasesRes, likesRes, savedIds, authoredRes] = await Promise.all([
+        supabase
+          .from('purchases')
+          .select('post_id')
+          .eq('user_id', userId)
+          .eq('payment_status', 'completed')
+          .limit(200),
+        supabase.from('likes').select('post_id').eq('user_id', userId).limit(200),
+        this.listBookmarkedPostIds(userId),
+        canAuthor
+          ? supabase
+              .from('posts')
+              .select('id')
+              .eq('author_id', userId)
+              .order('created_at', { ascending: false })
+              .limit(200)
+          : Promise.resolve({ data: [] as Array<{ id: string }>, error: null }),
+      ]);
+
+      const ownedIds = (purchasesRes.data ?? []).map((r) => String(r.post_id));
+      const likedIds = (likesRes.data ?? []).map((r) => String(r.post_id));
+      const authoredIds = (authoredRes.data ?? []).map((r) => String(r.id));
+
+      const uniqueIds = Array.from(new Set([...authoredIds, ...ownedIds, ...likedIds, ...savedIds]));
+      if (uniqueIds.length === 0) {
+        return { authored: [], owned: [], liked: [], saved: [], savedIds };
+      }
+
+      const hasProductCols = await supportsProductColumns();
+      let { data: rows, error } = await supabase
+        .from('posts')
+        .select(hasProductCols ? POST_PRODUCT_SELECT : POST_EXTENDED_SELECT)
+        .in('id', uniqueIds)
+        .order('created_at', { ascending: false });
+
+      if (error && isMissingYoutubeColumnError(error)) {
+        const retry = await supabase
+          .from('posts')
+          .select(hasProductCols ? POST_PRODUCT_BASE_SELECT : POST_BASE_SELECT)
+          .in('id', uniqueIds)
+          .order('created_at', { ascending: false });
+        rows = retry.data as typeof rows;
+        error = retry.error;
+      }
+      if (error) throw error;
+
+      const likedSet = new Set(likedIds);
+      const ownedSet = new Set(ownedIds);
+      const savedSet = new Set(savedIds);
+      const mapped = (rows ?? []).map((row) =>
+        mapSupabasePost(row as unknown as Record<string, unknown>, likedSet, ownedSet, {
+          userId,
+          role,
+        })
+      );
+
+      return {
+        authored: canAuthor ? mapped.filter((p) => p.authorId === userId) : [],
+        owned: mapped.filter((p) => ownedSet.has(p.id) && p.price > 0),
+        liked: mapped.filter((p) => likedSet.has(p.id)),
+        saved: mapped.filter((p) => savedSet.has(p.id)),
+        savedIds,
+      };
+    }
+
+    const savedIds = await this.listBookmarkedPostIds(userId);
+    const savedSet = new Set(savedIds);
+    const mapped = [...localStore.posts]
+      .sort((a, b) => b.created_at.localeCompare(a.created_at))
+      .map((row) => mapLocalPost(row, userId, role));
+
+    return {
+      authored: canAuthor ? mapped.filter((p) => p.authorId === userId) : [],
+      owned: mapped.filter((p) => p.hasPurchased && p.price > 0),
+      liked: mapped.filter((p) => p.isLiked),
+      saved: mapped.filter((p) => savedSet.has(p.id)),
+      savedIds,
     };
   },
 };

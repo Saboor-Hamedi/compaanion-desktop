@@ -3,9 +3,6 @@ import type { PostTone } from '../types/index.ts';
 export const POST_CATEGORIES = [
   'Study Notes',
   'Discussion',
-  'Question',
-  'Resources',
-  'Tips',
 ] as const;
 
 export const FEED_CATEGORIES = ['All', ...POST_CATEGORIES] as const;

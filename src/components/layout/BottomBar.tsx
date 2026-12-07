@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   BookOpen,
+  Briefcase,
   FilePlus2,
   LogIn,
   ShoppingBag,
@@ -11,7 +12,7 @@ import { useAuth } from '../../context/AuthContext.tsx';
 import { canManagePosts, isAdmin } from '../../utils/roles.ts';
 import './dock.css';
 
-export type NavRoute = 'feed' | 'store' | 'ai' | 'profile' | 'settings' | 'auth';
+export type NavRoute = 'feed' | 'store' | 'work' | 'ai' | 'profile' | 'settings' | 'auth';
 
 interface BottomBarProps {
   activeRoute: NavRoute;
@@ -27,6 +28,7 @@ const NAV_ITEMS: Array<{
   { id: 'profile', label: 'Profile', icon: User },
   { id: 'feed', label: 'Feed', icon: BookOpen },
   { id: 'store', label: 'Store', icon: ShoppingBag },
+  { id: 'work', label: 'Work', icon: Briefcase },
   { id: 'ai', label: 'AI', icon: Sparkles },
 ];
 

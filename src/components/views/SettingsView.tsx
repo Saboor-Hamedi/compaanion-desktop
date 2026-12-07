@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   BarChart3,
   Check,
-  Database,
   FileText,
   Keyboard,
   Lock,
@@ -29,7 +28,7 @@ import type {
   UserRole,
 } from '../../types/index.ts';
 import { formatCount, formatPrice, timeAgo } from '../../utils/format.ts';
-import { isAdmin, ROLE_META } from '../../utils/roles.ts';
+import { canManagePosts, isAdmin, ROLE_META } from '../../utils/roles.ts';
 import { ConfirmModal } from '../ui/ConfirmModal.tsx';
 import { BentoSelect } from '../ui/BentoSelect.tsx';
 import { PasswordInput } from '../ui/PasswordInput.tsx';
@@ -110,11 +109,12 @@ export function SettingsView({
   onOpenUpdatePrompt,
   onOpenCommandPalette,
 }: SettingsViewProps) {
-  const { user, systemStatus, updateUser, updateSessionToken, logout } = useAuth();
+  const { user, updateUser, updateSessionToken, logout } = useAuth();
   const { mode, preferences, setThemeMode, updatePreferences } = useTheme();
   const { notify } = useNotifications();
 
   const userIsAdmin = isAdmin(user);
+  const userCanWrite = canManagePosts(user);
   const [activeTab, setActiveTab] = useState<SettingsTab>('appearance');
 
   // Personal info state
@@ -315,13 +315,13 @@ export function SettingsView({
     adminOnly?: boolean;
   }> = [
     { id: 'appearance', label: 'Appearance & Reading', icon: Palette },
-    { id: 'desktop', label: 'Desktop & Shortcuts', icon: Keyboard },
+    { id: 'desktop', label: 'Shortcuts & Updates', icon: Keyboard },
     { id: 'personal', label: 'Personal Information', icon: User },
     { id: 'security', label: 'Security & Account', icon: Lock },
     { id: 'users', label: 'Manage Users', icon: Users, adminOnly: true },
     { id: 'promos', label: 'Promo Codes', icon: Tag, adminOnly: true },
     { id: 'analytics', label: 'Analytics Dashboard', icon: BarChart3, adminOnly: true },
-    { id: 'legal', label: 'Connections & Legal', icon: FileText },
+    { id: 'legal', label: 'About & Legal', icon: FileText },
   ];
 
   return (
@@ -1104,17 +1104,17 @@ export function SettingsView({
                       className="font-serif text-xl font-semibold"
                       style={{ color: 'var(--text-primary)' }}
                     >
-                      Cross-Platform Keyboard Shortcuts
+                      Keyboard Shortcuts
                     </h2>
                     <p className="mt-1 text-xs" style={{ color: 'var(--text-secondary)' }}>
-                      Adapted automatically for macOS (⌘), Windows (Ctrl), and Linux (Ctrl) across both Tauri 2.0 desktop and web.
+                      Quick navigation shortcuts for your keyboard.
                     </p>
                   </div>
                   {onOpenCommandPalette && (
                     <button
                       type="button"
                       onClick={onOpenCommandPalette}
-                      className="cursor-pointer rounded-md px-3.5 py-2 text-xs font-semibold whitespace-nowrap transition-opacity hover:opacity-90"
+                      className="cursor-pointer rounded-[5px] px-3.5 py-2 text-xs font-semibold whitespace-nowrap transition-opacity hover:opacity-90"
                       style={{
                         backgroundColor: 'var(--accent-ink)',
                         color: 'var(--text-inverse)',
@@ -1131,19 +1131,23 @@ export function SettingsView({
                 >
                   {[
                     ['Open Command Palette', `${desktopEnv?.modifierKey || 'Ctrl'} + K`],
-                    ['Editorial Feed', `${desktopEnv?.modifierKey || 'Ctrl'} + 1`],
-                    ['Interactive Lessons', `${desktopEnv?.modifierKey || 'Ctrl'} + 2`],
-                    ['AI Reading Tutor', `${desktopEnv?.modifierKey || 'Ctrl'} + 3`],
+                    ['Feed', `${desktopEnv?.modifierKey || 'Ctrl'} + 1`],
+                    ['Store', `${desktopEnv?.modifierKey || 'Ctrl'} + 2`],
+                    ...(userIsAdmin
+                      ? [['AI Reading Tutor', `${desktopEnv?.modifierKey || 'Ctrl'} + 3`]]
+                      : []),
                     ['Profile & Library', `${desktopEnv?.modifierKey || 'Ctrl'} + 4`],
                     ['Settings', `${desktopEnv?.modifierKey || 'Ctrl'} + ,`],
                     ['Cycle Reading Theme', `${desktopEnv?.modifierKey || 'Ctrl'} + Shift + L`],
-                    ['Compose New Article (Creators)', `${desktopEnv?.modifierKey || 'Ctrl'} + N`],
+                    ...(userCanWrite
+                      ? [['New Post', `${desktopEnv?.modifierKey || 'Ctrl'} + N`]]
+                      : []),
                   ].map(([label, keys]) => (
                     <div key={label} className="flex items-center justify-between py-3">
                       <dt style={{ color: 'var(--text-primary)' }}>{label}</dt>
                       <dd>
                         <kbd
-                          className="rounded border px-2 py-1 font-mono text-xs font-medium"
+                          className="rounded-[5px] border px-2 py-1 font-mono text-xs font-medium"
                           style={{
                             borderColor: 'var(--border-hairline)',
                             backgroundColor: 'var(--bg-canvas)',
@@ -1165,72 +1169,19 @@ export function SettingsView({
                   borderColor: 'var(--border-hairline)',
                 }}
               >
-                <h3
-                  className="font-serif text-lg font-semibold"
-                  style={{ color: 'var(--text-primary)' }}
-                >
-                  Tauri 2.0 Desktop Targets
-                </h3>
-                <p
-                  className="mt-1 text-xs leading-relaxed"
-                  style={{ color: 'var(--text-secondary)' }}
-                >
-                  Native application bundles are configured in <code className="font-mono">src-tauri/</code> with native menus, overlay titlebar support on macOS, WebView2 installers on Windows, and AppImage/DEB packaging on Linux.
-                </p>
-
-                <dl
-                  className="mt-4 divide-y text-sm"
-                  style={{ borderColor: 'var(--border-hairline)' }}
-                >
-                  <div className="flex items-center justify-between py-3">
-                    <dt style={{ color: 'var(--text-secondary)' }}>Active Environment</dt>
-                    <dd className="font-mono text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
-                      {desktopEnv?.isDesktop
-                        ? `Tauri ${desktopEnv.tauriVersion || '2.0'} Desktop (${desktopEnv.platform} · ${desktopEnv.arch})`
-                        : `Web Runtime (${desktopEnv?.platform || 'browser'})`}
-                    </dd>
-                  </div>
-                  <div className="flex items-center justify-between py-3">
-                    <dt style={{ color: 'var(--text-secondary)' }}>macOS Build Targets</dt>
-                    <dd className="font-mono text-xs" style={{ color: 'var(--text-primary)' }}>
-                      Apple Silicon &amp; Intel (.dmg, .app · macOS 10.15+)
-                    </dd>
-                  </div>
-                  <div className="flex items-center justify-between py-3">
-                    <dt style={{ color: 'var(--text-secondary)' }}>Windows Build Targets</dt>
-                    <dd className="font-mono text-xs" style={{ color: 'var(--text-primary)' }}>
-                      Windows 10/11 WebView2 (.msi, NSIS .exe)
-                    </dd>
-                  </div>
-                  <div className="flex items-center justify-between py-3">
-                    <dt style={{ color: 'var(--text-secondary)' }}>Linux Build Targets</dt>
-                    <dd className="font-mono text-xs" style={{ color: 'var(--text-primary)' }}>
-                      WebKitGTK 4.1 (.deb, .AppImage, .rpm)
-                    </dd>
-                  </div>
-                </dl>
-              </section>
-
-              <section
-                className="bento-tile p-6"
-                style={{
-                  backgroundColor: 'var(--bg-surface)',
-                  borderColor: 'var(--border-hairline)',
-                }}
-              >
                 <div className="flex flex-wrap items-center justify-between gap-4">
                   <div>
                     <h3
                       className="font-serif text-lg font-semibold"
                       style={{ color: 'var(--text-primary)' }}
                     >
-                      Automatic Desktop Updates
+                      App Updates
                     </h3>
                     <p
                       className="mt-1 text-xs leading-relaxed"
                       style={{ color: 'var(--text-secondary)' }}
                     >
-                      Updates download silently in the background from GitHub Releases and prompt you to install on launch — just like VS Code, with zero terminal windows.
+                      Updates download automatically in the background and prompt you when ready to install.
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
@@ -1238,7 +1189,7 @@ export function SettingsView({
                       <button
                         type="button"
                         onClick={onOpenUpdatePrompt}
-                        className="cursor-pointer rounded-md px-4 py-2 text-xs font-semibold whitespace-nowrap transition-opacity hover:opacity-90"
+                        className="cursor-pointer rounded-[5px] px-4 py-2 text-xs font-semibold whitespace-nowrap transition-opacity hover:opacity-90"
                         style={{
                           backgroundColor: 'var(--accent-brand)',
                           color: '#FFFFFF',
@@ -1252,7 +1203,7 @@ export function SettingsView({
                           type="button"
                           onClick={onCheckForUpdates}
                           disabled={checkingUpdates}
-                          className="cursor-pointer rounded-md border px-4 py-2 text-xs font-semibold whitespace-nowrap transition-opacity hover:opacity-80 disabled:opacity-60"
+                          className="cursor-pointer rounded-[5px] border px-4 py-2 text-xs font-semibold whitespace-nowrap transition-opacity hover:opacity-80 disabled:opacity-60"
                           style={{
                             borderColor: 'var(--border-hairline)',
                             color: 'var(--text-primary)',
@@ -1270,15 +1221,9 @@ export function SettingsView({
                   style={{ borderColor: 'var(--border-hairline)' }}
                 >
                   <div className="flex items-center justify-between py-3">
-                    <dt style={{ color: 'var(--text-secondary)' }}>Installed Version</dt>
+                    <dt style={{ color: 'var(--text-secondary)' }}>Version</dt>
                     <dd className="font-mono text-xs font-semibold tabular-nums" style={{ color: 'var(--text-primary)' }}>
-                      v{desktopEnv?.appVersion || '1.0.0'}
-                    </dd>
-                  </div>
-                  <div className="flex items-center justify-between py-3">
-                    <dt style={{ color: 'var(--text-secondary)' }}>Release Channel</dt>
-                    <dd className="font-mono text-xs" style={{ color: 'var(--text-primary)' }}>
-                      github.com/Saboor-Hamedi/companion-desktop
+                      v{desktopEnv?.appVersion || '1.1.1'}
                     </dd>
                   </div>
                 </dl>
@@ -1286,7 +1231,7 @@ export function SettingsView({
             </div>
           )}
 
-          {/* 6. CONNECTIONS & LEGAL */}
+          {/* 6. ABOUT & LEGAL */}
           {activeTab === 'legal' && (
             <div className="space-y-6">
               <section
@@ -1296,66 +1241,18 @@ export function SettingsView({
                   borderColor: 'var(--border-hairline)',
                 }}
               >
-                <div className="flex items-center gap-2">
-                  <Database className="h-4 w-4" style={{ color: 'var(--accent-brand)' }} />
-                  <h2 className="font-serif text-xl font-semibold" style={{ color: 'var(--text-primary)' }}>
-                    Backend Integrations
-                  </h2>
-                </div>
-                <p className="mt-1 text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-                  All database, PayPal, and AI credentials are read exclusively on the Express server from environment secrets.
-                </p>
-
-                <dl className="mt-5 divide-y text-sm" style={{ borderColor: 'var(--border-hairline)' }}>
-                  <div className="flex items-center justify-between py-3">
-                    <dt style={{ color: 'var(--text-secondary)' }}>PostgreSQL / Supabase</dt>
-                    <dd className="font-mono text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
-                      {systemStatus?.databaseMode === 'supabase'
-                        ? 'Connected (Supabase Service Role)'
-                        : 'Local Preview Store (Configure SUPABASE_URL)'}
-                    </dd>
-                  </div>
-                  <div className="flex items-center justify-between py-3">
-                    <dt style={{ color: 'var(--text-secondary)' }}>PayPal REST API v2</dt>
-                    <dd className="font-mono text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
-                      {systemStatus?.paypalMode === 'live'
-                        ? 'Live Production'
-                        : systemStatus?.paypalMode === 'sandbox'
-                        ? 'PayPal Sandbox'
-                        : 'Preview Sandbox Checkout'}
-                    </dd>
-                  </div>
-                  {userIsAdmin && (
-                    <div className="flex items-center justify-between py-3">
-                      <dt style={{ color: 'var(--text-secondary)' }}>AI Tutor &amp; Post Writer (Admin)</dt>
-                      <dd className="font-mono text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
-                        {systemStatus?.aiProvider?.startsWith('supabase-edge:')
-                          ? `DeepSeek Edge (${systemStatus.aiProvider.replace('supabase-edge:', '')})`
-                          : systemStatus?.aiConfigured
-                          ? 'Connected (DeepSeek)'
-                          : 'Awaiting configuration'}
-                      </dd>
-                    </div>
-                  )}
-                </dl>
-              </section>
-
-              <section
-                className="bento-tile p-6"
-                style={{
-                  backgroundColor: 'var(--bg-surface)',
-                  borderColor: 'var(--border-hairline)',
-                }}
-              >
-                <h3 className="font-serif text-lg font-semibold" style={{ color: 'var(--text-primary)' }}>
+                <h2 className="font-serif text-xl font-semibold" style={{ color: 'var(--text-primary)' }}>
                   Privacy Policy &amp; Terms of Service
-                </h3>
-                <div className="mt-3 space-y-3 text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                </h2>
+                <div className="mt-4 space-y-3 text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
                   <p>
-                    <strong style={{ color: 'var(--text-primary)' }}>Privacy:</strong> Companion stores only your account profile, authored posts, likes, search queries, and verified PayPal transaction receipts in PostgreSQL with Row-Level Security enabled. Passwords are salted and hashed via bcrypt on the server.
+                    <strong style={{ color: 'var(--text-primary)' }}>Privacy:</strong> Companion stores only the information needed to provide your account — your profile, saved posts, likes, and purchase history. We never sell your personal data to third parties.
                   </p>
                   <p>
-                    <strong style={{ color: 'var(--text-primary)' }}>Terms:</strong> Premium monographs purchased through PayPal grant non-transferable personal reading and audio-listening rights within your account. Administrators and Managers are responsible for ensuring published content and embedded media respect copyright.
+                    <strong style={{ color: 'var(--text-primary)' }}>Purchases &amp; Access:</strong> Editions, lessons, and games unlocked through your account grant personal, non-transferable access across your devices.
+                  </p>
+                  <p>
+                    <strong style={{ color: 'var(--text-primary)' }}>Content:</strong> Creators are responsible for ensuring published content and attached media respect applicable copyright and community standards.
                   </p>
                 </div>
               </section>

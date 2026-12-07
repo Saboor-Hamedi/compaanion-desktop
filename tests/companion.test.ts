@@ -10,6 +10,7 @@ import {
 } from '../src/utils/format.ts';
 import { canManagePosts, isAdmin, isManager, normalizeRole } from '../src/utils/roles.ts';
 import { hasPermission } from '../server/services/rbac.ts';
+import { repository } from '../server/db/repository.ts';
 import {
   attachYouTubeFallback,
   extractYouTubeId,
@@ -319,6 +320,72 @@ describe('Promo Coupons & PayPal QR Helpers', () => {
     const qr = await generatePayPalQrDataUrl('https://www.sandbox.paypal.com/checkoutnow?token=ABC123');
     assert.ok(qr?.startsWith('data:image/png;base64,'));
     assert.equal(await generatePayPalQrDataUrl('javascript:alert(1)'), null);
+  });
+
+  it('recovers pending purchase amounts and coupon codes from repository storage', async () => {
+    const userId = '00000000-0000-4000-8000-000000000099';
+    const postId = '10000000-0000-4000-8000-000000000001';
+    const orderId = 'PP-TEST-RECOVER-1';
+
+    await repository.upsertPurchaseAndTransaction({
+      userId,
+      postId,
+      amount: 4.5,
+      currency: 'USD',
+      status: 'pending',
+      paypalOrderId: orderId,
+      note: 'Coupon SAVE50',
+    });
+
+    const recovered = await repository.findPendingPurchaseByOrderId(orderId, userId, postId);
+    assert.deepEqual(recovered, { expectedAmount: 4.5, couponCode: 'SAVE50' });
+  });
+
+  it('syncs bookmarks and returns unified user library in one call', async () => {
+    const userId = '00000000-0000-4000-8000-000000000088';
+    const postId = '10000000-0000-4000-8000-000000000001';
+
+    const added = await repository.toggleBookmark(userId, postId);
+    assert.equal(added.isBookmarked, true);
+    assert.ok(added.ids.includes(postId));
+
+    const lib = await repository.getUserLibrary(userId, 'reader');
+    assert.ok(lib.savedIds.includes(postId));
+    assert.equal(lib.authored.length, 0);
+
+    const removed = await repository.toggleBookmark(userId, postId);
+    assert.equal(removed.isBookmarked, false);
+    assert.equal(removed.ids.includes(postId), false);
+  });
+
+  it('revokes post access immediately when a PayPal refund/reversal arrives', async () => {
+    const userId = '00000000-0000-4000-8000-000000000077';
+    const postId = '10000000-0000-4000-8000-000000000001';
+    const orderId = 'PP-REFUND-ORDER-1';
+    const captureId = 'CAP-REFUND-1';
+
+    await repository.upsertPurchaseAndTransaction({
+      userId,
+      postId,
+      amount: 9.99,
+      currency: 'USD',
+      status: 'completed',
+      paypalOrderId: orderId,
+      paypalCaptureId: captureId,
+    });
+
+    const before = await repository.getPostById(postId, userId, 'reader');
+    assert.equal(before?.hasPurchased, true);
+
+    const rev = await repository.revokePurchaseByPayPalIds({
+      orderId,
+      captureId,
+      reason: 'PAYMENT.CAPTURE.REFUNDED',
+    });
+    assert.equal(rev.revoked, true);
+
+    const after = await repository.getPostById(postId, userId, 'reader');
+    assert.equal(after?.hasPurchased, false);
   });
 });
 

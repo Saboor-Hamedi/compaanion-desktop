@@ -5,7 +5,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   getAppBaseUrl,
-  getCompanionAiEdgeFunctionName,
   getPayPalConfig,
   isAiConfigured,
   isSupabaseConfigured,
@@ -14,12 +13,18 @@ import { adminRouter } from './server/routes/admin.ts';
 import { aiRouter } from './server/routes/ai.ts';
 import { assetsRouter } from './server/routes/assets.ts';
 import { authRouter } from './server/routes/auth.ts';
-import { paymentsRouter } from './server/routes/payments.ts';
+import { downloadsRouter } from './server/routes/downloads.ts';
+import {
+  handlePayPalCancelRedirect,
+  handlePayPalSuccessRedirect,
+  paymentsRouter,
+} from './server/routes/payments.ts';
 import { postsRouter } from './server/routes/posts.ts';
 import { searchRouter } from './server/routes/search.ts';
 import { ttsRouter } from './server/routes/tts.ts';
 import { repository } from './server/db/repository.ts';
 import { supportsAssetsTable } from './server/services/assets.ts';
+import { requestLoggerMiddleware } from './server/services/logger.ts';
 import type { SystemStatus } from './src/types/index.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -113,6 +118,7 @@ async function startServer() {
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
   app.use(express.json({ limit: '6mb' }));
+  app.use(requestLoggerMiddleware);
 
   // Cross-platform Tauri 2.0 (Windows, macOS, Linux) allowlisted CORS & baseline security headers
   app.use((req, res, next) => {
@@ -146,6 +152,13 @@ async function startServer() {
   });
 
   // Read-only integration capability status (never exposes secrets or admin account presence)
+  // Minimal public liveness probe (exposes zero internal infrastructure details)
+  app.get('/api/health', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true });
+  });
+
+  // Minimal runtime status (strips internal provider names and handles from public responses)
   app.get('/api/system/status', async (_req, res) => {
     try {
       const pp = getPayPalConfig();
@@ -153,11 +166,9 @@ async function startServer() {
       const status: SystemStatus = {
         databaseMode: isSupabaseConfigured() ? 'supabase' : 'local-preview',
         paypalMode: pp.configured ? pp.mode : 'preview',
-        paypalMeHandle: pp.meHandle,
+        paypalMeHandle: '',
         aiConfigured: usingEdgeAi,
-        aiProvider: usingEdgeAi
-          ? `supabase-edge:${getCompanionAiEdgeFunctionName()}`
-          : 'unconfigured',
+        aiProvider: usingEdgeAi ? 'configured' : 'unconfigured',
         productModelReady: await repository.productModelReady(),
         assetsModelReady: await supportsAssetsTable(),
       };
@@ -176,6 +187,11 @@ async function startServer() {
   app.use('/api/ai', aiRouter);
   app.use('/api/search', searchRouter);
   app.use('/api/tts', ttsRouter);
+  app.use('/api/downloads', downloadsRouter);
+
+  // PayPal QR / Browser return pages (auto-captures approved QR orders on phone)
+  app.get('/payment/success', handlePayPalSuccessRedirect);
+  app.get('/payment/cancel', handlePayPalCancelRedirect);
 
   // Unknown API routes return clean JSON 404
   app.use('/api', (_req, res) => {

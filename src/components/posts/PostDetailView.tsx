@@ -29,7 +29,6 @@ import { isProductLocked, productTypeMeta } from '../../utils/products.ts';
 import { canManagePosts } from '../../utils/roles.ts';
 import { ConfirmModal } from '../ui/ConfirmModal.tsx';
 import { CoverMedia } from '../ui/CoverMedia.tsx';
-import { DesktopDownloadBanner } from '../ui/DesktopDownloadBanner.tsx';
 import { MarkdownContent } from '../ui/MarkdownContent.tsx';
 import { AudioReaderBar } from './AudioReaderBar.tsx';
 import { InteractiveProductPlayer } from './InteractiveProductPlayer.tsx';
@@ -349,15 +348,6 @@ export function PostDetailView({
         style={{ borderColor: 'var(--border-hairline)' }}
       >
         <div className="flex flex-wrap items-center gap-1.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
-          <span
-            className="bento-pill"
-            style={{
-              backgroundColor: 'var(--tint-article-bg)',
-              color: 'var(--tint-article-fg)',
-            }}
-          >
-            {post.category || 'Editorial'}
-          </span>
           {post.productType !== 'article' && (
             <span
               className="bento-pill"
@@ -627,12 +617,6 @@ export function PostDetailView({
           />
         )}
       </div>
-
-      {!focusMode && (
-        <div className="mt-12">
-          <DesktopDownloadBanner compact />
-        </div>
-      )}
 
       {lightboxIndex !== null && previewImages[lightboxIndex] && (
         <div

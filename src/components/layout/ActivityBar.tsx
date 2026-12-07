@@ -1,12 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import {
   BookOpen,
-  CircleHelp,
+  Briefcase,
   FileText,
   Gamepad2,
   GraduationCap,
-  Library,
-  Lightbulb,
   LogIn,
   MessagesSquare,
   NotebookPen,
@@ -44,9 +42,6 @@ interface ActivityItem {
 const FEED_CATEGORY_ITEMS: ActivityItem[] = [
   { id: 'Study Notes', label: 'Study Notes', icon: NotebookPen },
   { id: 'Discussion', label: 'Discussion', icon: MessagesSquare },
-  { id: 'Question', label: 'Question', icon: CircleHelp },
-  { id: 'Resources', label: 'Resources', icon: Library },
-  { id: 'Tips', label: 'Tips', icon: Lightbulb },
 ];
 
 const STORE_TYPE_ITEMS: Array<{ id: StoreFilter; label: string; icon: ActivityItem['icon'] }> = [
@@ -124,6 +119,7 @@ export function ActivityBar({
   const primaryItems: Array<{ id: NavRoute; label: string; icon: ActivityItem['icon'] }> = [
     { id: 'feed', label: 'Feed', icon: BookOpen },
     { id: 'store', label: 'Store', icon: ShoppingBag },
+    { id: 'work', label: 'Work', icon: Briefcase },
   ];
 
   const userInitial = (user?.fullName || user?.email || '').trim().charAt(0).toUpperCase();

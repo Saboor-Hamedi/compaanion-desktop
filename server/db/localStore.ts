@@ -339,6 +339,7 @@ How do you balance audio narration, AI explanations, and spaced review when tack
   ];
 
   likes: Set<string> = new Set(); // `${userId}:${postId}`
+  bookmarks: Set<string> = new Set(); // `${userId}:${postId}`
   purchases: StoredPurchase[] = [];
   paymentTransactions: StoredPaymentTransaction[] = [];
   searchHistory: StoredSearchHistory[] = [];

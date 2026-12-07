@@ -61,7 +61,12 @@ export function ProfileView({
       // Ignore storage error
     }
   };
-  const [catalogPosts, setCatalogPosts] = useState<Post[]>([]);
+  const [serverLibrary, setServerLibrary] = useState<{
+    authored: Post[];
+    owned: Post[];
+    liked: Post[];
+    saved: Post[];
+  } | null>(null);
   const [loadingCatalog, setLoadingCatalog] = useState(false);
 
   useEffect(() => {
@@ -70,15 +75,22 @@ export function ProfileView({
 
   useEffect(() => {
     if (!user) {
-      setCatalogPosts([]);
+      setServerLibrary(null);
       return;
     }
     let active = true;
     setLoadingCatalog(true);
     api
-      .listPosts({ limit: 100, includePrivate: isCreator })
-      .then((res) => {
-        if (active) setCatalogPosts(res.posts);
+      .getMyLibrary()
+      .then((lib) => {
+        if (active) {
+          setServerLibrary({
+            authored: lib.authored,
+            owned: lib.owned,
+            liked: lib.liked,
+            saved: lib.saved,
+          });
+        }
       })
       .catch(() => {})
       .finally(() => {
@@ -91,26 +103,49 @@ export function ProfileView({
 
   const allKnownPosts = useMemo(() => {
     const byId = new Map<string, Post>();
-    for (const p of catalogPosts) byId.set(p.id, p);
+    if (serverLibrary) {
+      for (const p of [
+        ...serverLibrary.authored,
+        ...serverLibrary.owned,
+        ...serverLibrary.liked,
+        ...serverLibrary.saved,
+      ]) {
+        byId.set(p.id, p);
+      }
+    }
     for (const p of posts) byId.set(p.id, p);
     return Array.from(byId.values());
-  }, [catalogPosts, posts]);
+  }, [serverLibrary, posts]);
 
   const authoredPosts = useMemo(
-    () => (user && isCreator ? allKnownPosts.filter((p) => p.authorId === user.id) : []),
-    [allKnownPosts, isCreator, user]
+    () =>
+      user && isCreator
+        ? serverLibrary
+          ? serverLibrary.authored
+          : allKnownPosts.filter((p) => p.authorId === user.id)
+        : [],
+    [allKnownPosts, isCreator, serverLibrary, user]
   );
   const purchasedPosts = useMemo(
-    () => allKnownPosts.filter((p) => p.hasPurchased && p.price > 0),
-    [allKnownPosts]
+    () =>
+      serverLibrary
+        ? serverLibrary.owned
+        : allKnownPosts.filter((p) => p.hasPurchased && p.price > 0),
+    [allKnownPosts, serverLibrary]
   );
-  const savedPosts = useMemo(
-    () => allKnownPosts.filter((p) => bookmarkedIds.includes(p.id)),
-    [allKnownPosts, bookmarkedIds]
-  );
+  const savedPosts = useMemo(() => {
+    const map = new Map<string, Post>();
+    if (serverLibrary) {
+      for (const p of serverLibrary.saved) map.set(p.id, p);
+    }
+    for (const p of allKnownPosts) {
+      if (bookmarkedIds.includes(p.id)) map.set(p.id, p);
+    }
+    return Array.from(map.values());
+  }, [allKnownPosts, bookmarkedIds, serverLibrary]);
   const likedPosts = useMemo(
-    () => allKnownPosts.filter((p) => p.isLiked),
-    [allKnownPosts]
+    () => (serverLibrary ? serverLibrary.liked : allKnownPosts.filter((p) => p.isLiked)),
+    [allKnownPosts, serverLibrary]
   );
 
   const initials = (user?.fullName || 'Guest Reader')

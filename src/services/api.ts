@@ -209,6 +209,22 @@ export const api = {
   },
 
   // Posts
+  getMyLibrary(): Promise<{
+    authored: Post[];
+    owned: Post[];
+    liked: Post[];
+    saved: Post[];
+    savedIds: string[];
+  }> {
+    return request('/api/me/library');
+  },
+
+  toggleBookmark(
+    postId: string
+  ): Promise<{ success: boolean; isBookmarked: boolean; ids: string[]; persisted: boolean }> {
+    return request(`/api/post/${encodeURIComponent(postId)}/bookmark`, { method: 'POST' });
+  },
+
   listPosts(params: {
     category?: string;
     search?: string;

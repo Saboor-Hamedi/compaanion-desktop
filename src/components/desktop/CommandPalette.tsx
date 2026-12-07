@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
+  Briefcase,
   FilePlus2,
   Palette,
   Search,
@@ -81,11 +82,19 @@ export function CommandPalette({
       {
         id: 'nav-store',
         group: 'Navigate',
-        label: 'The Store',
+        label: 'Store',
         subtitle: 'Articles, lesson packs, games, and indie downloads',
         shortcut: `${modifierKey}2`,
         icon: ShoppingBag,
         onSelect: () => onNavigate('store'),
+      },
+      {
+        id: 'nav-work',
+        group: 'Navigate',
+        label: 'Work & Apps',
+        subtitle: 'Download Companion for Windows, macOS, Linux, and Mobile',
+        icon: Briefcase,
+        onSelect: () => onNavigate('work'),
       },
       {
         id: 'nav-ai',

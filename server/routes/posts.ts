@@ -6,6 +6,26 @@ import { optionalAuth, requireAuth } from '../services/session.ts';
 
 export const postsRouter = Router();
 
+postsRouter.get('/me/library', requireAuth, async (req, res) => {
+  try {
+    const library = await repository.getUserLibrary(req.authUser!.id, req.authUser!.role);
+    res.json(library);
+  } catch (err) {
+    console.error('GET /api/me/library error:', err);
+    res.status(500).json({ error: 'Failed to load library.' });
+  }
+});
+
+postsRouter.post('/post/:id/bookmark', requireAuth, async (req, res) => {
+  try {
+    const result = await repository.toggleBookmark(req.authUser!.id, req.params.id);
+    res.json({ success: true, ...result });
+  } catch (err) {
+    console.error('POST /api/post/:id/bookmark error:', err);
+    res.status(500).json({ error: 'Failed to update bookmark.' });
+  }
+});
+
 postsRouter.get('/posts', optionalAuth, async (req, res) => {
   try {
     const search = typeof req.query.search === 'string' ? req.query.search : undefined;

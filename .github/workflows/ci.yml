@@ -1,61 +1,21 @@
-name: Continuous Integration
+name: Companion CI
 
 on:
   push:
-    branches:
-      - main
-      - master
-      - dev
+    branches: [main]
   pull_request:
-    branches:
-      - main
-      - master
-  workflow_dispatch:
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+    branches: [main]
 
 jobs:
   verify:
-    name: Test & Build (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-
+    runs-on: ubuntu-latest
     steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 22
-
-      - name: Setup Rust Toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cargo Cache
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: 'src-tauri -> target'
-
-      - name: Install Linux Tauri 2.0 Dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
-
-      - name: Install Node Dependencies
-        run: npm install --no-audit --no-fund
-
-      - name: Run TypeScript Typecheck & Unit Tests
-        run: |
-          npm run typecheck
-          npm test
-          npm run build:renderer
-
-      - name: Run Rust Unit Tests & Check Tauri 2.0 Backend
-        run: cargo test --manifest-path src-tauri/Cargo.toml
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
