@@ -17,7 +17,7 @@
 
 use std::fs::OpenOptions;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -63,6 +63,21 @@ fn log_line(app: &AppHandle, message: &str) {
     }
 }
 
+/// Tauri's `resource_dir()` returns extended-length (`\\?\C:\...`) paths on
+/// Windows. Node 22's entry-point resolution crashes on such paths
+/// (`EISDIR ... lstat 'C:'`), so spawn arguments use the plain form.
+/// Install paths are far below MAX_PATH, making the prefix unnecessary.
+fn strip_extended_prefix(path: &Path) -> PathBuf {
+    let text = path.to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        PathBuf::from(format!(r"\\{rest}"))
+    } else if let Some(rest) = text.strip_prefix(r"\\?\") {
+        PathBuf::from(rest)
+    } else {
+        path.to_path_buf()
+    }
+}
+
 /// Locate the bundled Node runtime + server entry across the resource layouts
 /// bundlers have used (`server/`, `resources/server/`, or flattened).
 fn locate_bundled_server(app: &AppHandle) -> Option<(PathBuf, PathBuf, PathBuf)> {
@@ -76,7 +91,11 @@ fn locate_bundled_server(app: &AppHandle) -> Option<(PathBuf, PathBuf, PathBuf)>
         let node = dir.join(node_name);
         let entry = dir.join("server.mjs");
         if node.exists() && entry.exists() {
-            return Some((node, entry, dir));
+            return Some((
+                strip_extended_prefix(&node),
+                strip_extended_prefix(&entry),
+                strip_extended_prefix(&dir),
+            ));
         }
     }
     None
@@ -121,7 +140,8 @@ pub fn start_embedded_server(app: AppHandle) {
             None => (Stdio::null(), Stdio::null()),
         };
 
-        let child = Command::new(&node)
+        let mut command = Command::new(&node);
+        command
             .arg(&entry)
             .current_dir(&server_dir)
             .env("PORT", "3000")
@@ -129,8 +149,15 @@ pub fn start_embedded_server(app: AppHandle) {
             .env("COMPANION_API_ONLY", "true")
             .stdin(Stdio::null())
             .stdout(stdout)
-            .stderr(stderr)
-            .spawn();
+            .stderr(stderr);
+        // Never flash a console window for the Node sidecar on Windows.
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
+        let child = command.spawn();
 
         match child {
             Ok(child) => {

@@ -1,6 +1,6 @@
 [package]
 name = "companion-desktop"
-version = "1.1.4"
+version = "1.1.5"
 description = "Companion — Cross-platform AI reading and knowledge desktop application (Windows, macOS, Linux)"
 authors = ["Saboor Hamedi"]
 homepage = "https://github.com/Saboor-Hamedi/companion-desktop"

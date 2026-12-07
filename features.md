@@ -75,7 +75,8 @@ the bundle and the app talks to the deployed server. (b) *Embedded-server mode* 
 needed**) — `scripts/prepare-sidecar.mjs` bundles the Node runtime + an esbuild server bundle + a
 build-time `server.env` into the installer's `resources/server/`; at launch `src-tauri/src/embedded_server.rs`
 probes port 3000 once and, finding nothing, spawns the bundled server immediately (API-only via
-`COMPANION_API_ONLY=true`) and stops it on app exit. The frontend targets `localhost:3000` inside
+`COMPANION_API_ONLY=true`) and stops it on app exit (extended-length `\\?\` path prefixes are stripped before spawning —
+Node 22 on Windows crashes on them). The frontend targets `localhost:3000` inside
 Tauri either way, and a dev/remote server that already answers is always reused, never duplicated.
 CI writes the sidecar `server.env` from the `SUPABASE_URL` / `SUPABASE_SERVICE_ROLE_KEY` /
 `SESSION_SECRET` secrets; local builds copy the dev `.env`. **Security note:** embedded mode ships
