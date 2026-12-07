@@ -1,0 +1,6 @@
+Placeholder so Tauri's `resources/server/*` bundle glob always matches on a
+fresh checkout (e.g. `cargo test` in CI) before the sidecar is prepared.
+
+The real files — server.mjs, the Node runtime binary, and server.env — are
+generated at build time by `npm run build:sidecar`
+(scripts/prepare-sidecar.mjs) and are gitignored. Do not remove this file.

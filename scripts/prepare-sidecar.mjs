@@ -6,7 +6,7 @@
  *   1. Bundles `server.ts` into a single-file ESM server (`server.mjs`) with esbuild.
  *   2. Copies the current Node.js runtime binary next to it as `node`/`node.exe`
  *      (for macOS universal builds, downloads both arch binaries and `lipo`s them).
- *   3. Writes the sidecar `.env`: from CI secret environment variables when
+ *   3. Writes the sidecar env file (`server.env`): from CI secret environment variables when
  *      present, else copies the local dev `.env`, else a placeholder (the
  *      embedded server then runs in local-preview mode).
  *
@@ -106,17 +106,17 @@ const ENV_KEYS = [
   'COMPANION_ADMIN_EMAIL',
   'COMPANION_ADMIN_PASSWORD',
 ];
-const envDest = path.join(outDir, '.env');
+const envDest = path.join(outDir, 'server.env');
 const secretLines = ENV_KEYS.filter((key) => (process.env[key] || '').trim()).map(
   (key) => `${key}=${process.env[key].trim()}`,
 );
 
 if (process.env.SUPABASE_URL?.trim() && process.env.SUPABASE_SERVICE_ROLE_KEY?.trim()) {
   fs.writeFileSync(envDest, secretLines.join('\n') + '\n', 'utf8');
-  console.log(`[sidecar] Wrote resources/server/.env from build environment (${secretLines.length} keys).`);
+  console.log(`[sidecar] Wrote resources/server/server.env from build environment (${secretLines.length} keys).`);
 } else if (fs.existsSync(path.join(rootDir, '.env'))) {
   fs.copyFileSync(path.join(rootDir, '.env'), envDest);
-  console.log('[sidecar] Copied local .env → resources/server/.env.');
+  console.log('[sidecar] Copied local .env → resources/server/server.env.');
 } else {
   fs.writeFileSync(
     envDest,
@@ -130,4 +130,4 @@ const fmt = (file) => {
   const size = fs.existsSync(file) ? (fs.statSync(file).size / 1024 / 1024).toFixed(1) : '?';
   return `${path.basename(file)} (${size} MB)`;
 };
-console.log(`[sidecar] Ready: ${fmt(path.join(outDir, 'server.mjs'))}, ${fmt(nodeDest)}, .env — in src-tauri/resources/server/`);
+console.log(`[sidecar] Ready: ${fmt(path.join(outDir, 'server.mjs'))}, ${fmt(nodeDest)}, server.env — in src-tauri/resources/server/`);

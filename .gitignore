@@ -7,4 +7,5 @@ coverage/
 .env*
 !.env.example
 src-tauri/target/
-src-tauri/resources/server/
+src-tauri/resources/server/*
+!src-tauri/resources/server/placeholder.txt

@@ -33,4 +33,7 @@ for (const root of candidateRoots()) {
     dotenv.config({ path: path.join(root, '.env.production'), quiet: true });
   }
   dotenv.config({ path: path.join(root, '.env'), quiet: true });
+  // Packaged desktop sidecar installs ship config as `server.env` beside the
+  // bundled server (lowest priority; see scripts/prepare-sidecar.mjs).
+  dotenv.config({ path: path.join(root, 'server.env'), quiet: true });
 }
