@@ -8,6 +8,14 @@ import {
   formatPrice,
   stripMarkdownExcerpt,
 } from '../src/utils/format.ts';
+import {
+  applyStudioToolCalls,
+  readStudioFileLines,
+  searchStudioCode,
+  summarizeStudioArchitecture,
+  validateStudioProject,
+} from '../src/utils/studioTools.ts';
+import { compileProjectToHtml, extractProjectFromHtml } from '../src/utils/codeCompiler.ts';
 import { canManagePosts, isAdmin, isManager, normalizeRole } from '../src/utils/roles.ts';
 import { hasPermission } from '../server/services/rbac.ts';
 import { repository } from '../server/db/repository.ts';
@@ -417,5 +425,124 @@ describe('Tauri 2.0 Cross-Platform Desktop Packaging Integrity', () => {
       const fullPath = path.join(rootDir, 'src-tauri', relIcon);
       assert.equal(fs.existsSync(fullPath), true, `Missing icon asset: src-tauri/${relIcon}`);
     }
+  });
+});
+
+describe('Code Studio 5-Tool Engine & HTML/CSS/JS Compiler', () => {
+  it('supports read, update, insert, create, and clear without clobbering untouched code', () => {
+    const initial = {
+      html: '<div id="app">Hello</div>',
+      css: 'body { color: white; }',
+      js: 'const speed = 4;\nconsole.log(speed);',
+    };
+
+    const preview = readStudioFileLines(initial, 'js', 1, 2);
+    assert.match(preview, /^1: const speed = 4;/);
+
+    const { files, appliedCount, toolLog } = applyStudioToolCalls(initial, [
+      { tool: 'read', file: 'js', startLine: 1, endLine: 2 },
+      { tool: 'update', file: 'js', target: 'const speed = 4;', replacement: 'const speed = 8;' },
+      { tool: 'insert', file: 'css', position: 'end', content: '#app { font-weight: 700; }' },
+      { tool: 'insert', file: 'html', position: 'after', anchor: 'Hello', content: '<span>!</span>' },
+    ]);
+
+    assert.equal(appliedCount, 3);
+    assert.equal(toolLog.every((t) => t.ok), true);
+    assert.equal(files.js, 'const speed = 8;\nconsole.log(speed);');
+    assert.match(files.css, /body \{ color: white; \}/);
+    assert.match(files.css, /#app \{ font-weight: 700; \}/);
+    assert.match(files.html, /<span>!<\/span>/);
+
+    const cleared = applyStudioToolCalls(files, [
+      { tool: 'clear', file: 'css' },
+      { tool: 'create', file: 'css', content: 'body { margin: 0; }' },
+    ]);
+    assert.equal(cleared.files.css, 'body { margin: 0; }');
+  });
+
+  it('compiles 3 separate files into a self-contained HTML5 bundle and extracts them back', () => {
+    const compiled = compileProjectToHtml(
+      {
+        html: '<canvas id="g"></canvas>',
+        css: 'body { background: #000; }',
+        js: 'window.__ready = true;',
+      },
+      { title: 'Test Game' }
+    );
+    assert.match(compiled, /<title>Test Game<\/title>/);
+    assert.match(compiled, /<style>[\s\S]*background: #000/);
+    assert.match(compiled, /<script>[\s\S]*window\.__ready = true;/);
+
+    const extracted = extractProjectFromHtml(compiled);
+    assert.match(extracted.html, /<canvas id="g"><\/canvas>/);
+    assert.match(extracted.css, /background: #000/);
+    assert.match(extracted.js, /window\.__ready = true;/);
+  });
+
+  it('handles indentation-tolerant surgical updates and detects JS syntax or DOM ID mismatches', () => {
+    const initial = {
+      html: '<canvas id="gameCanvas"></canvas>',
+      css: 'body { margin: 0; }',
+      js: 'function tick() {\n    const speed = 4;\n    return speed;\n}',
+    };
+
+    // 2-space target should still match 4-space source via trimmed line-block matching
+    const updated = applyStudioToolCalls(initial, [
+      {
+        tool: 'update',
+        file: 'js',
+        target: '  const speed = 4;\n  return speed;',
+        replacement: '    const speed = 10;\n    return speed;',
+      },
+    ]);
+    assert.equal(updated.appliedCount, 1);
+    assert.match(updated.files.js, /const speed = 10;/);
+
+    const validReport = validateStudioProject({
+      html: '<canvas id="gameCanvas"></canvas>',
+      css: '',
+      js: 'const c = document.getElementById("gameCanvas");',
+    });
+    assert.equal(validReport.ok, true);
+
+    const badDomReport = validateStudioProject({
+      html: '<canvas id="gameCanvas"></canvas>',
+      css: '',
+      js: 'const s = document.getElementById("missingScore");',
+    });
+    assert.equal(badDomReport.ok, false);
+    assert.match(badDomReport.errors[0], /missingScore/);
+
+    const badSyntaxReport = validateStudioProject({
+      html: '<div id="app"></div>',
+      css: '',
+      js: 'function broken( { return 1; }',
+    });
+    assert.equal(badSyntaxReport.ok, false);
+    assert.match(badSyntaxReport.errors[0], /syntax error/i);
+
+    const badCssReport = validateStudioProject({
+      html: '<div id="app"></div><div id="app"></div>',
+      css: 'body { color: red;',
+      js: '',
+    });
+    assert.equal(badCssReport.ok, false);
+    assert.equal(badCssReport.errors.length, 2);
+
+    const arch = summarizeStudioArchitecture({
+      html: '<canvas id="board"></canvas>',
+      css: ':root { --bg: #0f172a; }',
+      js: 'function updateGame() {}\nclass Player {}',
+    });
+    assert.match(arch, /#board/);
+    assert.match(arch, /--bg/);
+    assert.match(arch, /updateGame\(\)/);
+    assert.match(arch, /class Player/);
+
+    const hits = searchStudioCode(
+      { html: '<canvas id="board"></canvas>', css: '', js: 'const el = document.getElementById("board");' },
+      'board'
+    );
+    assert.equal(hits.length, 2);
   });
 });

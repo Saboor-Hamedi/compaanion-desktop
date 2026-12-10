@@ -44,10 +44,12 @@
     "publish": "node scripts/publish.mjs"
   },
   "dependencies": {
+    "@ai-sdk/openai": "^4.0.133",
     "@supabase/supabase-js": "^2.120.0",
     "@tauri-apps/api": "~2.12.5",
     "@tauri-apps/plugin-opener": "^2.7.3",
     "@tauri-apps/plugin-os": "^2.4.0",
+    "ai": "^7.1.4",
     "bcryptjs": "^3.0.3",
     "dotenv": "^17.2.3",
     "express": "^4.21.2",
@@ -56,7 +58,8 @@
     "msedge-tts": "^2.1.1",
     "qrcode": "^1.5.4",
     "react": "^19.0.1",
-    "react-dom": "^19.0.1"
+    "react-dom": "^19.0.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.3",

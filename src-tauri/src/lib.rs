@@ -1,4 +1,5 @@
 mod embedded_server;
+mod save_dialog;
 mod updater;
 
 use serde::Serialize;
@@ -252,6 +253,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_desktop_environment,
             open_external_url,
+            save_dialog::save_file_with_dialog,
             updater::get_pending_update,
             updater::check_for_updates,
             updater::install_downloaded_update

@@ -65,6 +65,12 @@ export interface CouponValidationResult {
   reason?: string;
 }
 
+export interface StudioProjectFiles {
+  html: string;
+  css: string;
+  js: string;
+}
+
 export interface ProductMetadata {
   /** Lesson packs: id of the interactive curriculum lesson to launch. */
   lessonId?: string;
@@ -78,6 +84,10 @@ export interface ProductMetadata {
   hasInteractive?: boolean;
   /** Up to 4 preview screenshots shown to both locked and unlocked viewers. */
   galleryImages?: string[];
+  /** Separate source files from the Code Studio so re-editing preserves tabs cleanly. */
+  studioFiles?: StudioProjectFiles;
+  /** Free playable glimpse duration in seconds for paid interactive products (default 20, 0 disables). */
+  freePreviewSeconds?: number;
   [key: string]: unknown;
 }
 

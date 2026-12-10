@@ -209,7 +209,11 @@ export function InteractiveProductPlayer({
         if (cancelled) return;
         setAssets(res.assets);
         const downloads = res.assets.filter(
-          (a) => a.assetKind === 'download_zip' || a.assetKind === 'audio' || a.assetKind === 'image'
+          (a) =>
+            a.assetKind === 'download_zip' ||
+            a.assetKind === 'interactive_html' ||
+            a.assetKind === 'audio' ||
+            a.assetKind === 'image'
         );
         onDownloadsReady?.(res.locked ? [] : downloads);
         const primaryInteractive = res.assets.find(

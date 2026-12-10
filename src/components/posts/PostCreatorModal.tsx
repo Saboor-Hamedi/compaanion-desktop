@@ -1,16 +1,15 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+/**
+ * @file src/components/posts/PostCreatorModal.tsx
+ * Full-screen 2-tab Post Studio shell (`Write` · `Code Studio`).
+ * Locked parallel to the activity bar and below the desktop titlebar with a
+ * rigid 3-column flat top dock so typing never shifts header controls.
+ * Modularization rule: keep every source file strictly <= 700 lines.
+ */
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Camera,
+  ArrowLeft,
   Code2,
-  Eye,
-  FileArchive,
-  Gamepad2,
-  GraduationCap,
-  FileText,
-  Sparkles,
-  Trash2,
-  Upload,
-  Video,
+  PenLine,
   X,
 } from 'lucide-react';
 import { useNotifications } from '../../context/NotificationContext.tsx';
@@ -24,41 +23,50 @@ import type {
   ProductAssetSummary,
   ProductMetadata,
   ProductType,
+  StudioProjectFiles,
 } from '../../types/index.ts';
-import { POST_CATEGORIES, POST_TONES, THUMBNAIL_STYLES } from '../../utils/posts.ts';
-import { PRODUCT_TYPE_META, PRODUCT_TYPE_ORDER } from '../../utils/products.ts';
+import {
+  compileProjectToHtml,
+  DEFAULT_FREE_PREVIEW_SECONDS,
+  EMPTY_STUDIO_FILES,
+  extractProjectFromHtml,
+  hasStudioCode,
+} from '../../utils/codeCompiler.ts';
+import { buildStudioZipPayload } from '../../utils/zipBuilder.ts';
 import { isAdmin } from '../../utils/roles.ts';
-import { BentoSelect } from '../ui/BentoSelect.tsx';
-import { extractYouTubeId } from '../../utils/youtube.ts';
-import { MarkdownContent } from '../ui/MarkdownContent.tsx';
-import { YouTubeEmbed } from './YouTubeEmbed.tsx';
+import { CodeStudioPanel } from './CodeStudioPanel.tsx';
+import {
+  ComposerWriteTab,
+  type PendingUploadFile,
+} from './composer/ComposerWriteTab.tsx';
 
-const PRODUCT_TYPE_ICONS: Record<ProductType, React.ComponentType<{ className?: string }>> = {
-  article: FileText,
-  lesson: GraduationCap,
-  game: Gamepad2,
-};
+type StudioTab = 'write' | 'code';
 
-/**
- * Injects a lightweight capture listener into the admin's local game preview
- * iframe so we can grab a crisp thumbnail from either an HTML5 <canvas> OR
- * standard HTML/CSS/SVG DOM games (via SVG foreignObject -> offscreen canvas).
- */
-function buildCapturePreviewHtml(rawHtml: string): string {
-  const captureScript = `<script>(function(){function drawFit(src,sw,sh){var ow=960,oh=540;var c=document.createElement('canvas');c.width=ow;c.height=oh;var ctx=c.getContext('2d');var bg=getComputedStyle(document.body).backgroundColor||'#0f172a';ctx.fillStyle=(bg==='rgba(0, 0, 0, 0)'||bg==='transparent')?'#0f172a':bg;ctx.fillRect(0,0,ow,oh);var scale=Math.min(ow/sw,oh/sh);var dw=Math.round(sw*scale),dh=Math.round(sh*scale);var dx=Math.round((ow-dw)/2),dy=Math.round((oh-dh)/2);ctx.drawImage(src,0,0,sw,sh,dx,dy,dw,dh);var url=c.toDataURL('image/webp',0.88);return(!url||url==='data:,')?c.toDataURL('image/png'):url;}function captureDom(onDone,onErr){try{var sw=Math.max(document.documentElement.scrollWidth||0,document.documentElement.clientWidth||0,800);var sh=Math.max(document.documentElement.scrollHeight||0,document.documentElement.clientHeight||0,450);sw=Math.min(sw,1600);sh=Math.min(sh,1600);var clone=document.documentElement.cloneNode(true);var scripts=clone.querySelectorAll('script');for(var i=0;i<scripts.length;i++)scripts[i].remove();var serialized=new XMLSerializer().serializeToString(clone);var svg='<svg xmlns="http://www.w3.org/2000/svg" width="'+sw+'" height="'+sh+'"><foreignObject width="100%" height="100%">'+serialized+'</foreignObject></svg>';var img=new Image();img.onload=function(){try{onDone(drawFit(img,sw,sh));}catch(e){onErr(e);}};img.onerror=function(e){onErr(e);};img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);}catch(e){onErr(e);}}function snap(auto){var list=Array.prototype.slice.call(document.querySelectorAll('canvas')).filter(function(c){return c.width>0&&c.height>0;});if(list.length){list.sort(function(a,b){return(b.width*b.height)-(a.width*a.height);});try{var c0=list[0];var url=drawFit(c0,c0.width,c0.height);if(url&&url.length>120){window.parent.postMessage({type:auto?'companion:canvas-auto':'companion:canvas-captured',dataUrl:url},'*');return;}}catch(_){}}captureDom(function(url){if(url&&url.length>120){window.parent.postMessage({type:auto?'companion:canvas-auto':'companion:canvas-captured',dataUrl:url},'*');}},function(err){if(!auto)window.parent.postMessage({type:'companion:canvas-error',message:String(err)},'*');});}window.addEventListener('message',function(e){if(e.data&&e.data.type==='companion:capture-canvas')snap(false);});window.addEventListener('load',function(){setTimeout(function(){snap(true);},1200);});})();</script>`;
-  if (/<\/body>/i.test(rawHtml)) {
-    return rawHtml.replace(/<\/body>/i, `${captureScript}</body>`);
+const STUDIO_TAB_STORAGE_KEY = 'companion_studio_active_tab';
+
+/** Loads the last-used studio tab so reopening stays where you left off. */
+function readSavedStudioTab(): StudioTab {
+  if (typeof window === 'undefined') return 'write';
+  try {
+    const saved = window.localStorage.getItem(STUDIO_TAB_STORAGE_KEY);
+    if (saved === 'write' || saved === 'code') return saved;
+  } catch {
+    // Ignore storage restrictions
   }
-  return `${rawHtml}${captureScript}`;
+  return 'write';
 }
 
-interface PostCreatorModalProps {
+export interface PostCreatorModalProps {
   open: boolean;
   initialPost?: Post | null;
   onClose: () => void;
   onSaved: (post: Post) => void;
 }
 
+/**
+ * Full-screen 3-tab composer overlay with a top dock switcher for Details,
+ * Markdown Editor, and Code Studio.
+ */
 export function PostCreatorModal({
   open,
   initialPost,
@@ -67,9 +75,19 @@ export function PostCreatorModal({
 }: PostCreatorModalProps) {
   const { notify } = useNotifications();
   const { user } = useAuth();
-  // AI is an admin-only privilege; managers publish manually.
   const canUseAi = isAdmin(user);
 
+  const [activeTab, setActiveTab] = useState<StudioTab>(readSavedStudioTab);
+
+  /** Updates the active tab and remembers it in localStorage. */
+  const selectTab = useCallback((tab: StudioTab) => {
+    setActiveTab(tab);
+    try {
+      window.localStorage.setItem(STUDIO_TAB_STORAGE_KEY, tab);
+    } catch {
+      // Ignore storage restrictions
+    }
+  }, []);
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [category, setCategory] = useState<string>('Study Notes');
@@ -83,17 +101,15 @@ export function PostCreatorModal({
   const [isFeatured, setIsFeatured] = useState(false);
   const [isPaid, setIsPaid] = useState(false);
   const [price, setPrice] = useState('4.99');
+  const [freePreviewSeconds, setFreePreviewSeconds] = useState<number>(DEFAULT_FREE_PREVIEW_SECONDS);
   const [productType, setProductType] = useState<ProductType>('article');
   const [preview, setPreview] = useState('');
   const [gameUrl, setGameUrl] = useState('');
   const [genre, setGenre] = useState('');
-  const [interactiveHtml, setInteractiveHtml] = useState('');
+
+  const [studioFiles, setStudioFiles] = useState<StudioProjectFiles>({ ...EMPTY_STUDIO_FILES });
   const [interactiveLabel, setInteractiveLabel] = useState('');
-  const [pendingFile, setPendingFile] = useState<{
-    fileName: string;
-    mimeType: string;
-    base64: string;
-  } | null>(null);
+  const [pendingFile, setPendingFile] = useState<PendingUploadFile | null>(null);
   const [existingAssets, setExistingAssets] = useState<ProductAssetSummary[]>([]);
   const [loadingAssets, setLoadingAssets] = useState(false);
   const [loadedInteractiveAssetId, setLoadedInteractiveAssetId] = useState<string | null>(null);
@@ -101,51 +117,19 @@ export function PostCreatorModal({
 
   const [showAiDrawer, setShowAiDrawer] = useState(false);
   const [aiPrompt, setAiPrompt] = useState('');
-  const previewFrameRef = useRef<HTMLIFrameElement | null>(null);
-  const coverImageRef = useRef(coverImage);
-  coverImageRef.current = coverImage;
-
-  const capturePreviewSrcDoc = useMemo(
-    () => (interactiveHtml.trim() ? buildCapturePreviewHtml(interactiveHtml) : ''),
-    [interactiveHtml]
-  );
-
-  useEffect(() => {
-    if (!open) return;
-    const handleMessage = (event: MessageEvent) => {
-      if (!previewFrameRef.current || event.source !== previewFrameRef.current.contentWindow) return;
-      const msg = event.data as { type?: string; dataUrl?: string } | null;
-      if (!msg?.type) return;
-      if (msg.type === 'companion:canvas-captured' && typeof msg.dataUrl === 'string') {
-        setCoverImage(msg.dataUrl);
-        notify('Thumbnail captured', 'Game canvas snapshot set as the cover image.', 'success');
-      } else if (
-        msg.type === 'companion:canvas-auto' &&
-        typeof msg.dataUrl === 'string' &&
-        !coverImageRef.current.trim()
-      ) {
-        setCoverImage(msg.dataUrl);
-      } else if (msg.type === 'companion:canvas-error') {
-        notify(
-          'Thumbnail capture blocked',
-          'This bundle uses external images that restrict snapshot export. Upload a cover screenshot manually.',
-          'info'
-        );
-      }
-    };
-    window.addEventListener('message', handleMessage);
-    return () => window.removeEventListener('message', handleMessage);
-  }, [open, notify]);
   const [generating, setGenerating] = useState(false);
-  const [previewMode, setPreviewMode] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
+  const coverImageRef = useRef(coverImage);
+  coverImageRef.current = coverImage;
+
+  /** Hydrates composer fields when opening for a new creation or editing an existing post. */
   useEffect(() => {
     if (!open) return;
     setError('');
-    setPreviewMode(false);
     setShowAiDrawer(false);
+
     if (initialPost) {
       setTitle(initialPost.title);
       setContent(initialPost.content);
@@ -163,6 +147,11 @@ export function PostCreatorModal({
       setIsFeatured(Boolean(initialPost.isFeatured));
       setIsPaid(initialPost.price > 0);
       setPrice(initialPost.price > 0 ? initialPost.price.toFixed(2) : '4.99');
+      setFreePreviewSeconds(
+        typeof initialPost.metadata?.freePreviewSeconds === 'number'
+          ? initialPost.metadata.freePreviewSeconds
+          : DEFAULT_FREE_PREVIEW_SECONDS
+      );
       setAiPrompt(initialPost.prompt || '');
       setProductType(initialPost.productType || 'article');
       setPreview(initialPost.preview || '');
@@ -170,7 +159,24 @@ export function PostCreatorModal({
         typeof initialPost.metadata?.gameUrl === 'string' ? initialPost.metadata.gameUrl : ''
       );
       setGenre(typeof initialPost.metadata?.genre === 'string' ? initialPost.metadata.genre : '');
-      setInteractiveHtml('');
+
+      const savedStudioFiles = initialPost.metadata?.studioFiles;
+      if (
+        savedStudioFiles &&
+        typeof savedStudioFiles === 'object' &&
+        (typeof savedStudioFiles.html === 'string' ||
+          typeof savedStudioFiles.css === 'string' ||
+          typeof savedStudioFiles.js === 'string')
+      ) {
+        setStudioFiles({
+          html: savedStudioFiles.html || '',
+          css: savedStudioFiles.css || '',
+          js: savedStudioFiles.js || '',
+        });
+      } else {
+        setStudioFiles({ ...EMPTY_STUDIO_FILES });
+      }
+
       setInteractiveLabel('');
       setLoadedInteractiveAssetId(null);
       setInteractiveDirty(false);
@@ -186,16 +192,18 @@ export function PostCreatorModal({
           setExistingAssets(res.assets);
           const primaryInteractive = res.assets.find((a) => a.assetKind === 'interactive_html');
           if (primaryInteractive) {
-            try {
-              const access = await api.getPostAssetAccess(initialPost.id, primaryInteractive.id);
-              if (!cancelled && access.html) {
-                setInteractiveHtml(access.html);
-                setInteractiveLabel(primaryInteractive.label);
-                setLoadedInteractiveAssetId(primaryInteractive.id);
-                setInteractiveDirty(false);
+            setInteractiveLabel(primaryInteractive.label);
+            setLoadedInteractiveAssetId(primaryInteractive.id);
+            if (!savedStudioFiles) {
+              try {
+                const access = await api.getPostAssetAccess(initialPost.id, primaryInteractive.id);
+                if (!cancelled && access.html) {
+                  setStudioFiles(extractProjectFromHtml(access.html));
+                  setInteractiveDirty(false);
+                }
+              } catch {
+                // Keep asset listed even if preview fetch fails
               }
-            } catch {
-              // Keep asset listed even if preview fetch fails
             }
           }
         })
@@ -222,12 +230,13 @@ export function PostCreatorModal({
       setIsFeatured(false);
       setIsPaid(false);
       setPrice('4.99');
+      setFreePreviewSeconds(DEFAULT_FREE_PREVIEW_SECONDS);
       setAiPrompt('');
       setProductType('article');
       setPreview('');
       setGameUrl('');
       setGenre('');
-      setInteractiveHtml('');
+      setStudioFiles({ ...EMPTY_STUDIO_FILES });
       setInteractiveLabel('');
       setLoadedInteractiveAssetId(null);
       setInteractiveDirty(false);
@@ -237,8 +246,32 @@ export function PostCreatorModal({
     }
   }, [open, initialPost]);
 
+  /** Stores a live canvas/DOM snapshot from Code Studio as the post cover image. */
+  const handleCaptureCover = useCallback(
+    (dataUrl: string, auto: boolean) => {
+      if (auto && coverImageRef.current.trim()) return;
+      setCoverImage(dataUrl);
+      if (!auto) {
+        notify('Cover captured', 'Live preview snapshot set as your cover image.', 'success');
+      }
+    },
+    [notify]
+  );
+
+  /** Updates the 3-file Code Studio state, marks dirty, and auto-selects game type if still article. */
+  const handleStudioFilesChange = useCallback((next: StudioProjectFiles) => {
+    setStudioFiles(next);
+    setInteractiveDirty(true);
+    if (hasStudioCode(next)) {
+      setProductType((prev) => (prev === 'article' ? 'game' : prev));
+    }
+  }, []);
+
   if (!open) return null;
 
+  const hasCode = hasStudioCode(studioFiles);
+
+  /** Reads a local cover image file (<= 2.5 MB) as a data URL. */
   const handleImageFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -256,6 +289,7 @@ export function PostCreatorModal({
     reader.readAsDataURL(file);
   };
 
+  /** Reads up to 4 gallery screenshots (<= 2 MB each) as data URLs. */
   const handleGalleryFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []).slice(0, Math.max(0, 4 - galleryImages.length));
     e.target.value = '';
@@ -274,26 +308,7 @@ export function PostCreatorModal({
     }
   };
 
-  const handleInteractiveFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    if (file.size > 2 * 1024 * 1024) {
-      setError('Interactive HTML file must be under 2 MB.');
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        setInteractiveHtml(reader.result);
-        setInteractiveLabel(file.name.replace(/\.html?$/i, ''));
-        setInteractiveDirty(true);
-        setError('');
-      }
-    };
-    reader.readAsText(file);
-  };
-
+  /** Stages a protected downloadable attachment (ZIP/Audio/PDF <= 4 MB). */
   const handleProtectedAssetFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -316,6 +331,7 @@ export function PostCreatorModal({
     reader.readAsDataURL(file);
   };
 
+  /** Detaches an already-uploaded asset from an existing post. */
   const handleDeleteExistingAsset = async (assetId: string) => {
     if (!initialPost) return;
     try {
@@ -323,7 +339,7 @@ export function PostCreatorModal({
       setExistingAssets((prev) => prev.filter((a) => a.id !== assetId));
       if (loadedInteractiveAssetId === assetId) {
         setLoadedInteractiveAssetId(null);
-        setInteractiveHtml('');
+        setStudioFiles({ ...EMPTY_STUDIO_FILES });
         setInteractiveLabel('');
         setInteractiveDirty(false);
       }
@@ -333,34 +349,60 @@ export function PostCreatorModal({
     }
   };
 
-  const handleAiGenerate = async () => {
-    if (!aiPrompt.trim()) {
-      setError('Describe a topic or brief for the AI writer first.');
-      return;
+  /** Generates, updates, or clears the post draft with full cross-tab context. */
+  const handleAiGenerate = async (
+    overridePrompt?: string
+  ): Promise<{ title: string; content: string; tools?: string[] } | null> => {
+    const promptText = (overridePrompt ?? aiPrompt).trim();
+    if (!promptText) {
+      setError('Describe a topic or brief for the Agent first.');
+      return null;
     }
     setGenerating(true);
     setError('');
     try {
-      const draft = await api.aiGenerateDraft({ prompt: aiPrompt.trim(), tone });
+      const draft = await api.aiGenerateDraft({
+        prompt: promptText,
+        tone,
+        currentTitle: title.trim() || undefined,
+        currentContent: content.trim() || undefined,
+        codeSummary: hasCode
+          ? `HTML (${studioFiles.html.length} chars), CSS (${studioFiles.css.length} chars), JS (${studioFiles.js.length} chars):\n${studioFiles.js.slice(0, 1200)}`
+          : undefined,
+      });
       setTitle(draft.title);
       setContent(draft.content);
       if (draft.category) setCategory(draft.category);
-      setShowAiDrawer(false);
-      notify('Draft generated', 'Review and refine your essay before publishing.', 'success');
+      notify('Draft updated', 'Review your post before publishing.', 'success');
+      return { title: draft.title, content: draft.content, tools: draft.tools };
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to generate AI draft.');
+      const message = err instanceof Error ? err.message : 'Unable to generate AI draft.';
+      setError(message);
+      throw err;
     } finally {
       setGenerating(false);
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!title.trim() || !content.trim()) {
-      setError('Please enter both a headline and essay body.');
+  /** Validates fields, compiles Code Studio files, and saves/publishes the product. */
+  const handleSubmit = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (!title.trim()) {
+      selectTab('write');
+      setError('Please enter a title before publishing.');
       return;
     }
+    const effectiveContent =
+      content.trim() ||
+      (hasCode ? `Interactive ${productType} built in Companion Code Studio.` : '');
+    if (!effectiveContent) {
+      selectTab('write');
+      setError('Please write a description or post body before publishing.');
+      return;
+    }
+
     const parsedPrice = isPaid ? Math.max(0.5, parseFloat(price) || 0) : 0;
+    const compiledHtml = hasCode ? compileProjectToHtml(studioFiles, { title: title.trim() }) : '';
 
     setSubmitting(true);
     setError('');
@@ -369,13 +411,21 @@ export function PostCreatorModal({
       if (gameUrl.trim()) metadata.gameUrl = gameUrl.trim();
       if (genre.trim()) metadata.genre = genre.trim();
       if (galleryImages.length > 0) metadata.galleryImages = galleryImages.slice(0, 4);
-      if (interactiveHtml.trim() || existingAssets.some((a) => a.assetKind === 'interactive_html')) {
+      if (hasCode || existingAssets.some((a) => a.assetKind === 'interactive_html')) {
         metadata.hasInteractive = true;
+        metadata.freePreviewSeconds = freePreviewSeconds;
+      }
+      if (hasCode) {
+        metadata.studioFiles = {
+          html: studioFiles.html,
+          css: studioFiles.css,
+          js: studioFiles.js,
+        };
       }
 
       const payload: PostInput = {
         title: title.trim(),
-        content: content.trim(),
+        content: effectiveContent,
         prompt: aiPrompt.trim() || undefined,
         tone,
         category,
@@ -394,17 +444,41 @@ export function PostCreatorModal({
         ? await api.updatePost(initialPost.id, payload)
         : await api.createPost(payload);
 
-      if (interactiveDirty && interactiveHtml.trim()) {
+      if (interactiveDirty && compiledHtml.trim()) {
         if (initialPost && loadedInteractiveAssetId) {
           await api.deletePostAsset(initialPost.id, loadedInteractiveAssetId).catch(() => {});
         }
         await api.createPostAsset(res.post.id, {
           assetKind: 'interactive_html',
-          label: interactiveLabel.trim() || `${res.post.title} (Interactive)`,
-          inlineHtml: interactiveHtml.trim(),
+          label: interactiveLabel.trim() || `${res.post.title} (Playable HTML)`,
+          inlineHtml: compiledHtml.trim(),
           mimeType: 'text/html; charset=utf-8',
           isPrimary: true,
         });
+
+        // Also package the source files + compiled play.html into a downloadable ZIP
+        if (initialPost) {
+          const oldStudioZip = existingAssets.find(
+            (a) =>
+              a.assetKind === 'download_zip' &&
+              a.label.includes('(Source + Playable ZIP)')
+          );
+          if (oldStudioZip) {
+            await api.deletePostAsset(initialPost.id, oldStudioZip.id).catch(() => {});
+          }
+        }
+        const zipPayload = buildStudioZipPayload(studioFiles, compiledHtml.trim(), res.post.title);
+        await api
+          .createPostAsset(res.post.id, {
+            assetKind: 'download_zip',
+            label: zipPayload.label,
+            fileBase64: zipPayload.base64,
+            fileName: zipPayload.fileName,
+            mimeType: 'application/zip',
+          })
+          .catch(() => {
+            // Non-fatal if storage bucket rejects zip upload; standalone HTML remains downloadable
+          });
       }
 
       if (pendingFile) {
@@ -440,750 +514,193 @@ export function PostCreatorModal({
     }
   };
 
-  const validYoutubePreview = extractYouTubeId(youtubeUrl);
+  const DOCK_TABS: Array<{
+    id: StudioTab;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    badge?: boolean;
+  }> = [
+    { id: 'write', label: 'Write', icon: PenLine },
+    { id: 'code', label: 'Code Studio', icon: Code2, badge: hasCode },
+  ];
 
   return (
     <div
       role="dialog"
       aria-modal="true"
-      aria-labelledby="composer-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
-      onClick={onClose}
+      aria-label={initialPost ? 'Edit Post' : 'New Post'}
+      className="composer-shell bento-view-enter flex flex-col"
+      style={{ backgroundColor: 'var(--bg-canvas)' }}
     >
-      <div
-        className="flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border shadow-2xl"
+      {/* Single Flat 3-Column Grid Dock Bar (never shifts when typing) */}
+      <header
+        className="grid h-10 shrink-0 grid-cols-[1fr_auto_1fr] items-center border-b px-2.5"
         style={{
           backgroundColor: 'var(--bg-surface)',
           borderColor: 'var(--border-hairline)',
         }}
-        onClick={(e) => e.stopPropagation()}
       >
-        {/* Header */}
-        <div
-          className="flex items-center justify-between border-b px-6 py-4"
-          style={{ borderColor: 'var(--border-hairline)' }}
-        >
-          <div>
-            <h2
-              id="composer-title"
-              className="font-serif text-xl font-semibold"
-              style={{ color: 'var(--text-primary)' }}
-            >
-              {initialPost ? 'Edit Product' : 'Publish to the Store'}
-            </h2>
-            <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-              Articles, lesson packs, and games share one catalogue, paywall, and library.
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            {canUseAi && (
-              <button
-                type="button"
-                onClick={() => setShowAiDrawer((v) => !v)}
-                className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border px-3 text-xs font-semibold transition-opacity hover:opacity-80"
-                style={{
-                  borderColor: showAiDrawer ? 'var(--accent-brand)' : 'var(--border-hairline)',
-                  color: showAiDrawer ? 'var(--accent-brand)' : 'var(--text-primary)',
-                }}
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                <span>AI Writer</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setPreviewMode((v) => !v)}
-              className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border px-3 text-xs font-semibold transition-opacity hover:opacity-80"
-              style={{
-                borderColor: 'var(--border-hairline)',
-                color: 'var(--text-primary)',
-              }}
-            >
-              <Eye className="h-3.5 w-3.5" />
-              <span>{previewMode ? 'Edit' : 'Preview'}</span>
-            </button>
-            <button
-              type="button"
-              aria-label="Close composer"
-              onClick={onClose}
-              className="cursor-pointer rounded-md p-1.5"
-              style={{ color: 'var(--text-secondary)' }}
-            >
-              <X className="h-5 w-5" />
-            </button>
-          </div>
-        </div>
-
-        {/* Body */}
-        <form onSubmit={handleSubmit} className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
-          {showAiDrawer && (
-            <div
-              className="rounded-lg border p-4"
-              style={{
-                backgroundColor: 'var(--bg-canvas)',
-                borderColor: 'var(--border-hairline)',
-              }}
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
-                  Companion AI Editorial Assistant
-                </span>
-                <div className="flex items-center gap-1">
-                  {POST_TONES.map((t) => (
-                    <button
-                      key={t}
-                      type="button"
-                      onClick={() => setTone(t)}
-                      className="cursor-pointer rounded px-2.5 py-1 text-xs font-medium transition-colors"
-                      style={{
-                        backgroundColor: tone === t ? 'var(--accent-ink)' : 'transparent',
-                        color: tone === t ? 'var(--text-inverse)' : 'var(--text-secondary)',
-                      }}
-                    >
-                      {t}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-                <input
-                  type="text"
-                  value={aiPrompt}
-                  onChange={(e) => setAiPrompt(e.target.value)}
-                  placeholder="Describe your essay topic, e.g. How spaced repetition accelerates language study"
-                  className="flex-1 rounded-md border px-3 py-2 text-sm outline-none"
-                  style={{
-                    backgroundColor: 'var(--bg-surface)',
-                    borderColor: 'var(--border-hairline)',
-                    color: 'var(--text-primary)',
-                  }}
-                />
-                <button
-                  type="button"
-                  onClick={handleAiGenerate}
-                  disabled={generating}
-                  className="cursor-pointer rounded-md px-4 py-2 text-xs font-semibold whitespace-nowrap shrink-0 transition-opacity hover:opacity-90 disabled:opacity-60"
-                  style={{
-                    backgroundColor: 'var(--accent-brand)',
-                    color: '#FFFFFF',
-                  }}
-                >
-                  {generating ? 'Drafting…' : 'Generate Draft'}
-                </button>
-              </div>
-            </div>
-          )}
-
-          {previewMode ? (
-            <div className="space-y-4">
-              <h1 className="font-serif text-3xl font-semibold" style={{ color: 'var(--text-primary)' }}>
-                {title || 'Untitled Edition'}
-              </h1>
-              {validYoutubePreview && <YouTubeEmbed url={youtubeUrl} title={title} />}
-              <MarkdownContent content={content || 'Start writing to preview your article…'} enableDropCap />
-            </div>
-          ) : (
-            <>
-              <div>
-                <label className="block text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                  Headline
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  placeholder="Enter a clear, compelling title"
-                  className="mt-1.5 w-full rounded-md border px-3.5 py-2.5 font-serif text-lg outline-none"
-                  style={{
-                    backgroundColor: 'var(--bg-canvas)',
-                    borderColor: 'var(--border-hairline)',
-                    color: 'var(--text-primary)',
-                  }}
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                  Body (Markdown supported)
-                </label>
-                <textarea
-                  required
-                  rows={8}
-                  value={content}
-                  onChange={(e) => setContent(e.target.value)}
-                  placeholder="Write your essay using ## headings, > pull quotes, lists, and #hashtags..."
-                  className="mt-1.5 w-full rounded-md border px-3.5 py-3 text-sm leading-relaxed outline-none"
-                  style={{
-                    backgroundColor: 'var(--bg-canvas)',
-                    borderColor: 'var(--border-hairline)',
-                    color: 'var(--text-primary)',
-                  }}
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                  Product type
-                </label>
-                <div className="mt-1.5 grid grid-cols-3 gap-2">
-                  {PRODUCT_TYPE_ORDER.map((type) => {
-                    const Icon = PRODUCT_TYPE_ICONS[type];
-                    const meta = PRODUCT_TYPE_META[type];
-                    const active = productType === type;
-                    return (
-                      <button
-                        key={type}
-                        type="button"
-                        onClick={() => setProductType(type)}
-                        aria-pressed={active}
-                        className="flex cursor-pointer flex-col items-center gap-1.5 rounded-md border py-2.5 text-xs font-semibold transition-colors"
-                        style={{
-                          backgroundColor: active ? meta.accent : 'var(--bg-canvas)',
-                          borderColor: active ? meta.accent : 'var(--border-hairline)',
-                          color: active ? '#FFFFFF' : 'var(--text-primary)',
-                        }}
-                      >
-                        <Icon className="h-4 w-4" />
-                        <span>{meta.plural}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {(productType === 'game' || productType === 'lesson') && (
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <div>
-                    <label className="block text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                      External playable URL (https, optional)
-                    </label>
-                    <input
-                      type="url"
-                      value={gameUrl}
-                      onChange={(e) => setGameUrl(e.target.value)}
-                      placeholder="https://play.example.com/iqra-level-1"
-                      className="mt-1.5 w-full rounded-md border px-3 py-2 text-xs outline-none"
-                      style={{
-                        backgroundColor: 'var(--bg-canvas)',
-                        borderColor: 'var(--border-hairline)',
-                        color: 'var(--text-primary)',
-                      }}
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                      Badge / Genre (optional)
-                    </label>
-                    <input
-                      type="text"
-                      value={genre}
-                      onChange={(e) => setGenre(e.target.value)}
-                      placeholder="e.g. Iqra Animation, Short English, Arcade"
-                      className="mt-1.5 w-full rounded-md border px-3 py-2 text-xs outline-none"
-                      style={{
-                        backgroundColor: 'var(--bg-canvas)',
-                        borderColor: 'var(--border-hairline)',
-                        color: 'var(--text-primary)',
-                      }}
-                    />
-                  </div>
-                </div>
-              )}
-
-              {/* Protected Interactive HTML5 Bundle & Private Storage File Upload */}
-              <div
-                className="space-y-3 rounded-lg border p-3.5"
-                style={{
-                  backgroundColor: 'var(--bg-canvas)',
-                  borderColor: 'var(--border-hairline)',
-                }}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="flex items-center gap-1.5 text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
-                    <Code2 className="h-3.5 w-3.5" />
-                    <span>Protected Interactive Bundle &amp; Downloads (buyers only)</span>
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <label
-                      className="inline-flex cursor-pointer items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-semibold"
-                      style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-primary)' }}
-                    >
-                      <Upload className="h-3 w-3" />
-                      <span>Load .html</span>
-                      <input
-                        type="file"
-                        accept=".html,.htm,text/html"
-                        onChange={handleInteractiveFileChange}
-                        className="hidden"
-                      />
-                    </label>
-                    <label
-                      className="inline-flex cursor-pointer items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-semibold"
-                      style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-primary)' }}
-                    >
-                      <FileArchive className="h-3 w-3" />
-                      <span>Attach ZIP / Audio</span>
-                      <input
-                        type="file"
-                        accept=".zip,.mp3,.wav,.ogg,.pdf,application/zip,application/x-zip-compressed,audio/*"
-                        onChange={handleProtectedAssetFileChange}
-                        className="hidden"
-                      />
-                    </label>
-                  </div>
-                </div>
-
-                <textarea
-                  rows={3}
-                  value={interactiveHtml}
-                  onChange={(e) => {
-                    setInteractiveHtml(e.target.value);
-                    setInteractiveDirty(true);
-                  }}
-                  placeholder={
-                    loadingAssets
-                      ? 'Loading existing interactive bundle…'
-                      : 'Load your compiled .html game/lesson file above or paste self-contained HTML5/Canvas/SVG code…'
-                  }
-                  className="w-full rounded-md border px-3 py-2 font-mono text-[11px] leading-relaxed outline-none"
-                  style={{
-                    backgroundColor: 'var(--bg-surface)',
-                    borderColor: 'var(--border-hairline)',
-                    color: 'var(--text-primary)',
-                  }}
-                />
-
-                {capturePreviewSrcDoc && (
-                  <div
-                    className="overflow-hidden rounded-lg border"
-                    style={{
-                      backgroundColor: 'var(--bg-surface)',
-                      borderColor: 'var(--border-hairline)',
-                    }}
-                  >
-                    <div
-                      className="flex items-center justify-between gap-2 border-b px-3 py-2"
-                      style={{ borderColor: 'var(--border-hairline)' }}
-                    >
-                      <span className="text-[11px] font-semibold" style={{ color: 'var(--text-primary)' }}>
-                        Live Game Preview (auto-captures thumbnail)
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          previewFrameRef.current?.contentWindow?.postMessage(
-                            { type: 'companion:capture-canvas' },
-                            '*'
-                          )
-                        }
-                        className="inline-flex cursor-pointer items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-opacity hover:opacity-80"
-                        style={{
-                          borderColor: 'var(--border-hairline)',
-                          color: 'var(--accent-brand)',
-                        }}
-                      >
-                        <Camera className="h-3 w-3" />
-                        <span>Capture Thumbnail</span>
-                      </button>
-                    </div>
-                    <iframe
-                      ref={previewFrameRef}
-                      title="Game thumbnail preview"
-                      srcDoc={capturePreviewSrcDoc}
-                      sandbox="allow-scripts allow-forms"
-                      className="h-56 w-full border-0 bg-white"
-                    />
-                  </div>
-                )}
-
-                {pendingFile && (
-                  <div className="flex items-center justify-between text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                    <span>Ready to upload to private storage: <strong>{pendingFile.fileName}</strong></span>
-                    <button
-                      type="button"
-                      onClick={() => setPendingFile(null)}
-                      className="cursor-pointer underline"
-                    >
-                      Remove
-                    </button>
-                  </div>
-                )}
-
-                {loadingAssets && (
-                  <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                    Loading attached files (.html, .zip, audio)…
-                  </p>
-                )}
-
-                {existingAssets.length > 0 && (
-                  <div className="space-y-1.5 pt-1">
-                    <p className="text-[11px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                      Attached protected assets ({existingAssets.length})
-                    </p>
-                    {existingAssets.map((a) => (
-                      <div
-                        key={a.id}
-                        className="flex items-center justify-between rounded border px-2.5 py-1.5 text-[11px]"
-                        style={{
-                          backgroundColor: 'var(--bg-surface)',
-                          borderColor: 'var(--border-hairline)',
-                          color: 'var(--text-primary)',
-                        }}
-                      >
-                        <span className="truncate">
-                          {a.label} <span style={{ color: 'var(--text-secondary)' }}>({a.assetKind})</span>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => void handleDeleteExistingAsset(a.id)}
-                          className="cursor-pointer p-1"
-                          style={{ color: 'var(--status-error)' }}
-                          aria-label={`Delete ${a.label}`}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                  Teaser for locked buyers (optional)
-                </label>
-                <textarea
-                  rows={2}
-                  value={preview}
-                  onChange={(e) => setPreview(e.target.value)}
-                  placeholder="A short hook shown before purchase…"
-                  className="mt-1.5 w-full rounded-md border px-3 py-2 text-xs leading-relaxed outline-none"
-                  style={{
-                    backgroundColor: 'var(--bg-canvas)',
-                    borderColor: 'var(--border-hairline)',
-                    color: 'var(--text-primary)',
-                  }}
-                />
-                <p className="mt-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                  Leave blank to auto-generate a ~320-character excerpt. The server never sends the full
-                  body to readers who have not unlocked it.
-                </p>
-              </div>
-
-              {/* Category & Visibility */}
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div>
-                  <label className="block text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                    Category
-                  </label>
-                  <BentoSelect
-                    ariaLabel="Category"
-                    shape="rounded"
-                    value={category}
-                    onChange={(next) => setCategory(next)}
-                    options={POST_CATEGORIES.map((c) => ({
-                      value: c,
-                      label: c,
-                    }))}
-                    className="mt-1.5 h-10 w-full"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                    Visibility
-                  </label>
-                  <div className="mt-1.5 flex items-center gap-2">
-                    {(['public', 'private'] as PostStatus[]).map((st) => (
-                      <button
-                        key={st}
-                        type="button"
-                        onClick={() => setStatus(st)}
-                        className="flex-1 cursor-pointer rounded-md border py-2 text-xs font-semibold capitalize"
-                        style={{
-                          backgroundColor: status === st ? 'var(--accent-ink)' : 'var(--bg-canvas)',
-                          borderColor: 'var(--border-hairline)',
-                          color: status === st ? 'var(--text-inverse)' : 'var(--text-primary)',
-                        }}
-                      >
-                        {st}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              {/* Cover Media & Gradient Fallback */}
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div>
-                  <div className="flex items-center justify-between">
-                    <label className="block text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                      Cover Image
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => setShowCoverUrlInput((v) => !v)}
-                      className="cursor-pointer text-[11px] font-semibold hover:underline"
-                      style={{ color: 'var(--accent-brand)' }}
-                    >
-                      {showCoverUrlInput ? 'Hide URL field' : 'Paste image URL'}
-                    </button>
-                  </div>
-
-                  {coverImage.trim() ? (
-                    <div
-                      className="bento-well mt-1.5 overflow-hidden p-2"
-                    >
-                      <div className="relative overflow-hidden rounded-xl">
-                        <img
-                          src={coverImage}
-                          alt="Cover preview"
-                          className="h-28 w-full object-cover"
-                        />
-                        <span
-                          className="bento-pill absolute top-2 left-2 backdrop-blur-md"
-                          style={{
-                            backgroundColor: 'color-mix(in srgb, var(--bg-surface) 88%, transparent)',
-                            color: 'var(--text-primary)',
-                          }}
-                        >
-                          {coverImage.startsWith('data:') ? 'Uploaded · Ready' : 'Custom Cover'}
-                        </span>
-                      </div>
-                      <div className="mt-2 flex items-center justify-between gap-2">
-                        <label
-                          className="bento-btn-soft h-7 cursor-pointer px-3 text-[11px]"
-                        >
-                          <Upload className="h-3 w-3" />
-                          <span>Replace</span>
-                          <input
-                            type="file"
-                            accept="image/png,image/jpeg,image/webp"
-                            onChange={handleImageFileChange}
-                            className="hidden"
-                          />
-                        </label>
-                        <button
-                          type="button"
-                          onClick={() => setCoverImage('')}
-                          className="bento-btn-soft h-7 cursor-pointer px-3 text-[11px]"
-                          style={{ color: 'var(--status-error)' }}
-                        >
-                          Remove
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <label
-                      className="bento-well mt-1.5 flex h-24 cursor-pointer flex-col items-center justify-center gap-1.5 border-dashed px-3 text-center transition-opacity hover:opacity-85"
-                    >
-                      <Upload className="h-4 w-4" style={{ color: 'var(--accent-brand)' }} />
-                      <span className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
-                        Upload Cover Image
-                      </span>
-                      <span className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                        PNG, JPG, or WebP · 16:9 recommended
-                      </span>
-                      <input
-                        type="file"
-                        accept="image/png,image/jpeg,image/webp"
-                        onChange={handleImageFileChange}
-                        className="hidden"
-                      />
-                    </label>
-                  )}
-
-                  {showCoverUrlInput && (
-                    <input
-                      type="url"
-                      value={coverImage.startsWith('data:') ? '' : coverImage}
-                      onChange={(e) => setCoverImage(e.target.value)}
-                      placeholder="https://example.com/cover.jpg"
-                      className="bento-input mt-2 w-full px-3 py-2 text-xs"
-                    />
-                  )}
-
-                  {/* Multi-screenshot preview gallery (up to 4) */}
-                  <div className="mt-2.5">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
-                        Preview screenshots ({galleryImages.length}/4)
-                      </span>
-                      {galleryImages.length < 4 && (
-                        <label
-                          className="cursor-pointer text-[11px] font-semibold underline"
-                          style={{ color: 'var(--accent-brand)' }}
-                        >
-                          + Add screenshots
-                          <input
-                            type="file"
-                            multiple
-                            accept="image/png,image/jpeg,image/webp"
-                            onChange={handleGalleryFileChange}
-                            className="hidden"
-                          />
-                        </label>
-                      )}
-                    </div>
-                    {galleryImages.length > 0 && (
-                      <div className="mt-1.5 flex flex-wrap gap-1.5">
-                        {galleryImages.map((img, idx) => (
-                          <div
-                            key={idx}
-                            className="relative h-12 w-18 overflow-hidden rounded border"
-                            style={{ borderColor: 'var(--border-hairline)' }}
-                          >
-                            <img src={img} alt={`Gallery ${idx + 1}`} className="h-full w-full object-cover" />
-                            <button
-                              type="button"
-                              aria-label={`Remove screenshot ${idx + 1}`}
-                              onClick={() =>
-                                setGalleryImages((prev) => prev.filter((_, i) => i !== idx))
-                              }
-                              className="absolute top-0.5 right-0.5 flex h-4 w-4 cursor-pointer items-center justify-center rounded-full bg-black/70 text-white"
-                            >
-                              <X className="h-2.5 w-2.5" />
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                    Fallback Cover Style
-                  </label>
-                  <div className="mt-1.5 flex items-center gap-2">
-                    {THUMBNAIL_STYLES.map((st) => (
-                      <button
-                        key={st.id}
-                        type="button"
-                        title={st.label}
-                        onClick={() => setThumbnailStyle(st.id)}
-                        className={`h-9 flex-1 cursor-pointer rounded-md bg-gradient-to-br ${st.gradientClass} ${
-                          thumbnailStyle === st.id ? 'ring-2 ring-offset-2' : 'opacity-75 hover:opacity-100'
-                        }`}
-                      />
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              {/* YouTube & Pricing */}
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div>
-                  <label className="flex items-center gap-1.5 text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                    <Video className="h-3.5 w-3.5" />
-                    <span>Companion YouTube URL (optional)</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={youtubeUrl}
-                    onChange={(e) => setYoutubeUrl(e.target.value)}
-                    placeholder="https://youtube.com/watch?v=..."
-                    className="mt-1.5 w-full rounded-md border px-3 py-2 text-xs outline-none"
-                    style={{
-                      backgroundColor: 'var(--bg-canvas)',
-                      borderColor: 'var(--border-hairline)',
-                      color: 'var(--text-primary)',
-                    }}
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                    Access &amp; PayPal Pricing
-                  </label>
-                  <div className="mt-1.5 flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setIsPaid(false)}
-                      className="cursor-pointer rounded-md border px-3 py-2 text-xs font-semibold"
-                      style={{
-                        backgroundColor: !isPaid ? 'var(--accent-ink)' : 'var(--bg-canvas)',
-                        borderColor: 'var(--border-hairline)',
-                        color: !isPaid ? 'var(--text-inverse)' : 'var(--text-primary)',
-                      }}
-                    >
-                      Free
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setIsPaid(true)}
-                      className="cursor-pointer rounded-md border px-3 py-2 text-xs font-semibold"
-                      style={{
-                        backgroundColor: isPaid ? 'var(--paypal-blue)' : 'var(--bg-canvas)',
-                        borderColor: 'var(--border-hairline)',
-                        color: isPaid ? '#FFFFFF' : 'var(--text-primary)',
-                      }}
-                    >
-                      Paid (PayPal)
-                    </button>
-                    {isPaid && (
-                      <input
-                        type="number"
-                        step="0.50"
-                        min="0.50"
-                        value={price}
-                        onChange={(e) => setPrice(e.target.value)}
-                        aria-label="Price in USD"
-                        className="w-24 rounded-md border px-2.5 py-2 font-mono text-xs tabular-nums outline-none"
-                        style={{
-                          backgroundColor: 'var(--bg-canvas)',
-                          borderColor: 'var(--border-hairline)',
-                          color: 'var(--text-primary)',
-                        }}
-                      />
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              <label className="flex cursor-pointer items-center gap-2 text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-                <input
-                  type="checkbox"
-                  checked={isFeatured}
-                  onChange={(e) => setIsFeatured(e.target.checked)}
-                />
-                <span>Feature this product as the Lead Story on the front page</span>
-              </label>
-            </>
-          )}
-
-          {error && (
-            <p className="text-xs font-medium" style={{ color: 'var(--status-error)' }}>
-              {error}
-            </p>
-          )}
-        </form>
-
-        {/* Footer */}
-        <div
-          className="flex items-center justify-end gap-3 border-t px-6 py-4"
-          style={{ borderColor: 'var(--border-hairline)' }}
-        >
+        {/* Left: Back only */}
+        <div className="flex items-center justify-start">
           <button
             type="button"
             onClick={onClose}
             disabled={submitting}
-            className="cursor-pointer rounded-md border px-4 py-2 text-xs font-semibold"
-            style={{ borderColor: 'var(--border-hairline)', color: 'var(--text-primary)' }}
+            className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-[5px] px-2 text-[11px] font-medium transition-colors hover:bg-[var(--bg-muted)] disabled:opacity-50"
+            style={{ color: 'var(--text-secondary)' }}
           >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={handleSubmit}
-            disabled={submitting}
-            className="cursor-pointer rounded-md px-5 py-2 text-xs font-semibold transition-opacity hover:opacity-90 disabled:opacity-60"
-            style={{ backgroundColor: 'var(--accent-ink)', color: 'var(--text-inverse)' }}
-          >
-            {submitting ? 'Saving…' : initialPost ? 'Save Changes' : 'Publish Product'}
+            <ArrowLeft className="h-3 w-3" />
+            <span>Back</span>
           </button>
         </div>
+
+        {/* Center: 2 Flat Underline Tabs (always dead-center) */}
+        <nav aria-label="Composer sections" className="flex h-full items-stretch gap-1">
+          {DOCK_TABS.map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => selectTab(tab.id)}
+                className="relative inline-flex cursor-pointer items-center gap-1.5 px-2.5 text-[11px] font-medium transition-colors"
+                style={{
+                  color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+                }}
+              >
+                <Icon className="h-3 w-3" />
+                <span>{tab.label}</span>
+                {tab.badge && (
+                  <span
+                    className="h-1 w-1 rounded-full"
+                    style={{ backgroundColor: 'var(--accent-brand)' }}
+                  />
+                )}
+                {active && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute inset-x-1.5 bottom-0 h-[1.5px]"
+                    style={{ backgroundColor: 'var(--text-primary)' }}
+                  />
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Right: Calm Monochrome Ink Publish / Save */}
+        <div className="flex items-center justify-end">
+          <button
+            type="button"
+            onClick={() => void handleSubmit()}
+            disabled={submitting}
+            className="inline-flex h-6 cursor-pointer items-center rounded-[5px] px-2.5 text-[11px] font-semibold transition-opacity hover:opacity-90 disabled:opacity-50"
+            style={{
+              backgroundColor: 'var(--accent-ink)',
+              color: 'var(--text-inverse)',
+            }}
+          >
+            <span>{submitting ? 'Saving…' : initialPost ? 'Save' : 'Publish'}</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Error banner */}
+      {error && (
+        <div
+          className="flex items-center justify-between border-b px-4 py-2 text-xs font-medium"
+          style={{
+            backgroundColor: 'rgba(239, 68, 68, 0.08)',
+            borderColor: 'rgba(239, 68, 68, 0.25)',
+            color: 'var(--status-error)',
+          }}
+        >
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => setError('')}
+            className="cursor-pointer p-0.5"
+            aria-label="Dismiss error"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Keep both panels mounted so switching preserves scroll & live game state */}
+      <div className={activeTab === 'write' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
+        <ComposerWriteTab
+          productType={productType}
+          title={title}
+          content={content}
+          tone={tone}
+          category={category}
+          status={status}
+          genre={genre}
+          coverImage={coverImage}
+          showCoverUrlInput={showCoverUrlInput}
+          galleryImages={galleryImages}
+          thumbnailStyle={thumbnailStyle}
+          youtubeUrl={youtubeUrl}
+          isPaid={isPaid}
+          price={price}
+          freePreviewSeconds={freePreviewSeconds}
+          preview={preview}
+          gameUrl={gameUrl}
+          pendingFile={pendingFile}
+          existingAssets={existingAssets}
+          loadingAssets={loadingAssets}
+          isFeatured={isFeatured}
+          canUseAi={canUseAi}
+          showAiDrawer={showAiDrawer}
+          aiPrompt={aiPrompt}
+          generating={generating}
+          onChangeProductType={setProductType}
+          onChangeTitle={setTitle}
+          onChangeContent={setContent}
+          onChangeTone={setTone}
+          onChangeCategory={setCategory}
+          onChangeStatus={setStatus}
+          onChangeGenre={setGenre}
+          onChangeCoverImage={setCoverImage}
+          onToggleCoverUrlInput={() => setShowCoverUrlInput((v) => !v)}
+          onCoverFileChange={handleImageFileChange}
+          onGalleryFileChange={handleGalleryFileChange}
+          onRemoveGalleryImage={(idx) =>
+            setGalleryImages((prev) => prev.filter((_, i) => i !== idx))
+          }
+          onChangeThumbnailStyle={setThumbnailStyle}
+          onChangeYoutubeUrl={setYoutubeUrl}
+          onChangeIsPaid={setIsPaid}
+          onChangePrice={setPrice}
+          onChangeFreePreviewSeconds={setFreePreviewSeconds}
+          onChangePreview={setPreview}
+          onChangeGameUrl={setGameUrl}
+          onProtectedAssetFileChange={handleProtectedAssetFileChange}
+          onClearPendingFile={() => setPendingFile(null)}
+          onDeleteExistingAsset={(id) => void handleDeleteExistingAsset(id)}
+          onChangeIsFeatured={setIsFeatured}
+          onToggleAiDrawer={() => setShowAiDrawer((v) => !v)}
+          onChangeAiPrompt={setAiPrompt}
+          onAiGenerate={(override) => handleAiGenerate(override)}
+        />
+      </div>
+
+      <div className={activeTab === 'code' ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'hidden'}>
+        <CodeStudioPanel
+          title={title}
+          postBody={content}
+          productType={productType}
+          files={studioFiles}
+          canUseAi={canUseAi}
+          onChangeFiles={handleStudioFilesChange}
+          onSuggestTitle={(suggested) => {
+            if (!title.trim()) setTitle(suggested);
+          }}
+          onCaptureCover={handleCaptureCover}
+          onNotify={notify}
+        />
       </div>
     </div>
   );

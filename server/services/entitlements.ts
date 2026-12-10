@@ -75,6 +75,9 @@ export function sanitizeMetadataForPreview(
   if (typeof metadata.hasInteractive === 'boolean') {
     safe.hasInteractive = metadata.hasInteractive;
   }
+  if (typeof metadata.freePreviewSeconds === 'number' && Number.isFinite(metadata.freePreviewSeconds)) {
+    safe.freePreviewSeconds = Math.max(0, Math.min(60, Math.round(metadata.freePreviewSeconds)));
+  }
   if (typeof metadata.gameUrl === 'string' && metadata.gameUrl.trim()) {
     safe.hasInteractive = true;
   }

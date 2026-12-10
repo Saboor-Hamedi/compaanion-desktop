@@ -60,9 +60,10 @@ export function resolveApiBaseUrl(): string {
   if (typeof window !== 'undefined') {
     const { protocol, hostname } = window.location;
     // Packaged Tauri 2.0 desktop webviews run on tauri://localhost (macOS/Linux)
-    // or http(s)://tauri.localhost (Windows WebView2).
+    // or http(s)://tauri.localhost (Windows WebView2). Use 127.0.0.1 directly
+    // to avoid IPv6 ::1 vs IPv4 localhost resolution stalls.
     if (protocol === 'tauri:' || hostname === 'tauri.localhost') {
-      return 'http://localhost:3000';
+      return 'http://127.0.0.1:3000';
     }
   }
 
@@ -298,4 +299,86 @@ export async function subscribeDesktopMenuEvents(
   } catch {
     return () => {};
   }
+}
+
+export interface SaveFileDialogResult {
+  saved: boolean;
+  cancelled: boolean;
+  path?: string;
+}
+
+/**
+ * Opens a native OS "Save As" dialog so the user can choose their preferred
+ * folder & filename, writes the file bytes, and reports whether it was saved
+ * or cancelled. Works across Windows, macOS, Linux (Tauri) and modern browsers.
+ */
+export async function saveFileWithDialog(
+  blob: Blob,
+  suggestedFileName: string,
+  mimeType = 'application/octet-stream'
+): Promise<SaveFileDialogResult> {
+  const safeName = suggestedFileName.trim() || 'companion-download';
+
+  // 1. Prefer File System Access API (instant native dialog on Windows WebView2 & Chromium browsers)
+  const win = typeof window !== 'undefined'
+    ? (window as Window & {
+        showSaveFilePicker?: (opts: {
+          suggestedName?: string;
+          types?: Array<{ description?: string; accept: Record<string, string[]> }>;
+        }) => Promise<{
+          name?: string;
+          createWritable: () => Promise<{
+            write: (data: Blob) => Promise<void>;
+            close: () => Promise<void>;
+          }>;
+        }>;
+      })
+    : null;
+
+  if (win?.showSaveFilePicker) {
+    try {
+      const extMatch = safeName.match(/(\.[a-zA-Z0-9]+)$/);
+      const ext = extMatch ? extMatch[1].toLowerCase() : '';
+      const cleanMime = mimeType.split(';')[0].trim() || 'application/octet-stream';
+      const handle = await win.showSaveFilePicker({
+        suggestedName: safeName,
+        ...(ext ? { types: [{ description: 'Download File', accept: { [cleanMime]: [ext] } }] } : {}),
+      });
+      const writable = await handle.createWritable();
+      await writable.write(blob);
+      await writable.close();
+      return { saved: true, cancelled: false, path: handle.name || safeName };
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        return { saved: false, cancelled: true };
+      }
+      // Fall through to Tauri Rust command or anchor fallback if picker is restricted
+    }
+  }
+
+  // 2. Native Tauri Rust Save As dialog (macOS osascript, Linux zenity/kdialog, Windows fallback)
+  if (isTauriRuntime()) {
+    const { invoke } = await import('@tauri-apps/api/core');
+    const bytes = Array.from(new Uint8Array(await blob.arrayBuffer()));
+    const res = await invoke<{ saved: boolean; cancelled: boolean; path?: string | null }>(
+      'save_file_with_dialog',
+      { fileName: safeName, bytes }
+    );
+    return {
+      saved: Boolean(res.saved),
+      cancelled: Boolean(res.cancelled),
+      path: res.path || undefined,
+    };
+  }
+
+  // 3. Browser fallback for engines without showSaveFilePicker (Firefox / Safari web)
+  const blobUrl = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = blobUrl;
+  anchor.download = safeName;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(blobUrl), 2000);
+  return { saved: true, cancelled: false, path: safeName };
 }

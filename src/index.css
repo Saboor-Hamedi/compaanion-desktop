@@ -462,6 +462,98 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+/* Full-screen composer & play overlays — strictly parallel with .activity-bar
+   on desktop (>=768px) and sitting cleanly below .app-titlebar (--titlebar-h). */
+.composer-shell {
+  position: fixed;
+  top: var(--titlebar-h, 32px);
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 40;
+}
+
+.composer-overlay {
+  position: fixed;
+  top: var(--titlebar-h, 32px);
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 44;
+}
+
+@media (min-width: 768px) {
+  .composer-shell,
+  .composer-overlay {
+    left: var(--activitybar-w, 40px);
+  }
+}
+
+/* Lightweight Code Studio syntax highlighting tokens (color-only so glyph
+   widths stay 100% identical to the underlying textarea for exact caret alignment) */
+.tok-comment { color: #7c8492; }
+.tok-tag     { color: #b83d2d; }
+.tok-attr    { color: #7c4dff; }
+.tok-str     { color: #137850; }
+.tok-kw      { color: #b83d2d; }
+.tok-fn      { color: #2563eb; }
+.tok-num     { color: #b45309; }
+
+.dark .tok-comment,
+[data-theme="night"] .tok-comment { color: #64748b; }
+.dark .tok-tag,
+[data-theme="night"] .tok-tag     { color: #f07167; }
+.dark .tok-attr,
+[data-theme="night"] .tok-attr    { color: #c4b5fd; }
+.dark .tok-str,
+[data-theme="night"] .tok-str     { color: #6ee7b7; }
+.dark .tok-kw,
+[data-theme="night"] .tok-kw      { color: #f07167; }
+.dark .tok-fn,
+[data-theme="night"] .tok-fn      { color: #93c5fd; }
+.dark .tok-num,
+[data-theme="night"] .tok-num     { color: #fcd34d; }
+
+/* Locked 1:1 font metrics shared by CodeEditorPane <pre> and <textarea> */
+.studio-code-layer {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 400;
+  font-style: normal;
+  line-height: 20px;
+  letter-spacing: 0;
+  font-variant-ligatures: none;
+  tab-size: 2;
+  padding: 12px 24px 48px 12px;
+  margin: 0;
+  border: 0;
+  white-space: pre;
+  word-wrap: normal;
+  overflow-wrap: normal;
+  box-sizing: border-box;
+}
+
+.studio-code-pre {
+  overflow: auto;
+  scrollbar-width: none;
+}
+
+.studio-code-pre::-webkit-scrollbar {
+  display: none;
+}
+
+.studio-code-input {
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  caret-color: var(--accent-brand);
+}
+
+.studio-code-input::selection {
+  background: color-mix(in srgb, var(--accent-brand) 28%, transparent);
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

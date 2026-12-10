@@ -1,10 +1,19 @@
+/**
+ * @file server/routes/ai.ts
+ * Admin-only AI routes: archive-grounded Tutor chat, editorial draft
+ * generation, and Code Studio interactive HTML/CSS/JS code generation.
+ * Modularization rule: keep every source file strictly <= 700 lines.
+ */
 import { Router } from 'express';
 import { repository } from '../db/repository.ts';
 import {
   generateArticleDraft,
+  generateInteractiveCode,
   getPublicBaseUrl,
   planRetrieval,
   runAiTutorChat,
+  streamCodeStudioAgent,
+  type CodeAgentRequest,
   type RagPostContext,
 } from '../services/ai.ts';
 import { createRateLimiter } from '../services/rateLimit.ts';
@@ -107,13 +116,25 @@ aiRouter.post('/generate', requireAuth, requirePermission('ai:generate'), aiRate
   try {
     const prompt = String(req.body?.prompt || '').trim();
     const tone = String(req.body?.tone || 'Professional').trim();
+    const currentTitle =
+      typeof req.body?.currentTitle === 'string' ? req.body.currentTitle : undefined;
+    const currentContent =
+      typeof req.body?.currentContent === 'string' ? req.body.currentContent : undefined;
+    const codeSummary =
+      typeof req.body?.codeSummary === 'string' ? req.body.codeSummary : undefined;
 
     if (!prompt) {
       res.status(400).json({ error: 'Prompt cannot be empty.' });
       return;
     }
 
-    const draft = await generateArticleDraft({ prompt, tone });
+    const draft = await generateArticleDraft({
+      prompt,
+      tone,
+      currentTitle,
+      currentContent,
+      codeSummary,
+    });
     res.json(draft);
   } catch (err) {
     console.error('POST /api/ai/generate error:', err);
@@ -122,6 +143,105 @@ aiRouter.post('/generate', requireAuth, requirePermission('ai:generate'), aiRate
     });
   }
 });
+
+/** Parses and validates the request body shared by sync and streaming Code Studio routes. */
+function parseCodeAgentBody(body: Record<string, unknown> | undefined): CodeAgentRequest | null {
+  const prompt = String(body?.prompt || '').trim();
+  if (!prompt) return null;
+  const productType = String(body?.productType || 'game').trim();
+  const rawFiles = body?.currentFiles as Record<string, unknown> | undefined;
+  const currentFiles =
+    rawFiles && typeof rawFiles === 'object'
+      ? {
+          html: typeof rawFiles.html === 'string' ? rawFiles.html : '',
+          css: typeof rawFiles.css === 'string' ? rawFiles.css : '',
+          js: typeof rawFiles.js === 'string' ? rawFiles.js : '',
+        }
+      : undefined;
+  const runtimeErrors = Array.isArray(body?.runtimeErrors)
+    ? body.runtimeErrors.filter((e: unknown): e is string => typeof e === 'string').slice(-8)
+    : undefined;
+  const rawActiveFile = String(body?.activeFile || '').trim().toLowerCase();
+  const activeFile =
+    rawActiveFile === 'html' || rawActiveFile === 'css' || rawActiveFile === 'js'
+      ? (rawActiveFile as 'html' | 'css' | 'js')
+      : undefined;
+  const history = Array.isArray(body?.history)
+    ? body.history
+        .filter(
+          (m: unknown): m is { role: 'user' | 'assistant'; content: string } =>
+            Boolean(m) &&
+            typeof m === 'object' &&
+            ((m as { role?: string }).role === 'user' ||
+              (m as { role?: string }).role === 'assistant') &&
+            typeof (m as { content?: unknown }).content === 'string'
+        )
+        .slice(-10)
+    : undefined;
+  const rawPostCtx = body?.postContext as Record<string, unknown> | undefined;
+  const postContext =
+    rawPostCtx && typeof rawPostCtx === 'object'
+      ? {
+          title: typeof rawPostCtx.title === 'string' ? rawPostCtx.title : '',
+          content: typeof rawPostCtx.content === 'string' ? rawPostCtx.content : '',
+        }
+      : undefined;
+  return { prompt, productType, activeFile, currentFiles, runtimeErrors, history, postContext };
+}
+
+aiRouter.post('/generate-code', requireAuth, requirePermission('ai:generate'), aiRateLimit, async (req, res) => {
+  try {
+    const parsed = parseCodeAgentBody(req.body as Record<string, unknown>);
+    if (!parsed) {
+      res.status(400).json({ error: 'Prompt cannot be empty.' });
+      return;
+    }
+    const result = await generateInteractiveCode(parsed);
+    res.json(result);
+  } catch (err) {
+    console.error('POST /api/ai/generate-code error:', err);
+    res.status(502).json({
+      error: err instanceof Error ? err.message : 'Failed to generate interactive code.',
+    });
+  }
+});
+
+aiRouter.post(
+  '/generate-code/stream',
+  requireAuth,
+  requirePermission('ai:generate'),
+  aiRateLimit,
+  async (req, res) => {
+    const parsed = parseCodeAgentBody(req.body as Record<string, unknown>);
+    if (!parsed) {
+      res.status(400).json({ error: 'Prompt cannot be empty.' });
+      return;
+    }
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    const writeEvent = (event: unknown) => {
+      if (res.writableEnded) return;
+      res.write(`data: ${JSON.stringify(event)}\n\n`);
+    };
+
+    try {
+      await streamCodeStudioAgent(parsed, writeEvent);
+    } catch (err) {
+      console.error('POST /api/ai/generate-code/stream error:', err);
+      writeEvent({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Failed to stream interactive code.',
+      });
+    } finally {
+      if (!res.writableEnded) res.end();
+    }
+  }
+);
 
 aiRouter.get('/recommend', requireAuth, requirePermission('ai:chat'), async (req, res) => {
   try {

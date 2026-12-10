@@ -1,3 +1,9 @@
+/**
+ * @file server/services/assets.ts
+ * Protected product asset storage, single-use HMAC iframe token signing, and
+ * sandboxed HTML5 document preparation (including 20s preview lock timers).
+ * Modularization rule: keep every source file strictly <= 700 lines.
+ */
 import crypto from 'node:crypto';
 import {
   getProductAssetsBucket,
@@ -52,14 +58,32 @@ function getAssetSigningSecret(): string {
   return EPHEMERAL_ASSET_SECRET;
 }
 
+/**
+ * Signs a short-lived single-use HMAC token for `/api/asset-frame/:token`.
+ * When `previewSeconds` is provided, the rendered iframe enforces a timed glimpse.
+ */
 export function signAssetFrameToken(
   postId: string,
   assetId: string,
-  ttlSeconds = FRAME_TOKEN_TTL_SECONDS
+  ttlSeconds = FRAME_TOKEN_TTL_SECONDS,
+  previewSeconds?: number
 ): string {
   const exp = Math.floor(Date.now() / 1000) + Math.max(15, Math.min(300, ttlSeconds));
   const jti = crypto.randomBytes(12).toString('hex');
-  const payload = Buffer.from(JSON.stringify({ postId, assetId, exp, jti }), 'utf8').toString('base64url');
+  const clampedPreview =
+    typeof previewSeconds === 'number' && Number.isFinite(previewSeconds) && previewSeconds > 0
+      ? Math.max(5, Math.min(60, Math.round(previewSeconds)))
+      : undefined;
+  const payload = Buffer.from(
+    JSON.stringify({
+      postId,
+      assetId,
+      exp,
+      jti,
+      ...(clampedPreview ? { previewSeconds: clampedPreview } : {}),
+    }),
+    'utf8'
+  ).toString('base64url');
   const sig = crypto
     .createHmac('sha256', getAssetSigningSecret())
     .update(payload)
@@ -67,10 +91,13 @@ export function signAssetFrameToken(
   return `${payload}.${sig}`;
 }
 
+/**
+ * Verifies a single-use HMAC frame token, optionally burning its `jti` on first read.
+ */
 export function verifyAssetFrameToken(
   token: string,
   options: { consume?: boolean } = {}
-): { postId: string; assetId: string; exp: number } | null {
+): { postId: string; assetId: string; exp: number; previewSeconds?: number } | null {
   const parts = String(token || '').split('.');
   if (parts.length !== 2) return null;
   const [payload, sig] = parts;
@@ -89,6 +116,7 @@ export function verifyAssetFrameToken(
       assetId?: string;
       exp?: number;
       jti?: string;
+      previewSeconds?: number;
     };
     if (
       typeof parsed.postId !== 'string' ||
@@ -106,21 +134,40 @@ export function verifyAssetFrameToken(
         consumedFrameTokenIds.set(parsed.jti, parsed.exp);
       }
     }
-    return { postId: parsed.postId, assetId: parsed.assetId, exp: parsed.exp };
+    return {
+      postId: parsed.postId,
+      assetId: parsed.assetId,
+      exp: parsed.exp,
+      previewSeconds:
+        typeof parsed.previewSeconds === 'number' && parsed.previewSeconds > 0
+          ? parsed.previewSeconds
+          : undefined,
+    };
   } catch {
     return null;
   }
 }
 
-export function prepareSandboxedHtmlDocument(rawHtml: string): string {
+/**
+ * Wraps an interactive HTML5 bundle with sandbox shims (storage, Web Audio
+ * unlock, Neural TTS bridge, error banner) and an optional timed preview lock.
+ */
+export function prepareSandboxedHtmlDocument(
+  rawHtml: string,
+  options: { previewSeconds?: number } = {}
+): string {
   const hasBody = /<body[\s>]/i.test(rawHtml) && /<\/body>/i.test(rawHtml);
   const unclosedStyle = /<style[\s>]/i.test(rawHtml) && !/<\/style>/i.test(rawHtml);
   if (unclosedStyle || !hasBody) {
     return `<!DOCTYPE html><html><head><meta charset="utf-8"><style>body{font-family:system-ui,sans-serif;padding:24px;color:#374151;background:#f9fafb;margin:0}div{max-width:520px;margin:32px auto;padding:20px;border-radius:10px;border:1px solid #e5e7eb;background:#fff}h2{margin:0 0 8px;font-size:16px;color:#b91c1c}p{margin:0;font-size:13px;line-height:1.5}</style></head><body><div><h2>Incomplete Interactive Bundle</h2><p>This older HTML5 bundle was truncated before <code>&lt;/body&gt;</code> when generated. Regenerate this product with <code>npm run ai:studio</code> or AI Writer to get a complete, verified build.</p></div></body></html>`;
   }
+  const previewLockScript =
+    typeof options.previewSeconds === 'number' && options.previewSeconds > 0
+      ? `<script>(function(){var ms=${Math.round(options.previewSeconds * 1000)};setTimeout(function(){try{if(window.parent&&window.parent!==window){window.parent.postMessage({type:'companion:preview-ended'},'*');}}catch(_){}try{document.body.innerHTML='<div style="height:100vh;display:grid;place-items:center;background:#07090D;color:#F3F5F8;font-family:system-ui,sans-serif;text-align:center;padding:24px"><div><h2 style="margin:0 0 8px;font-size:18px">Free Preview Ended</h2><p style="margin:0;color:#94a3b8;font-size:13px">Unlock the full experience to keep playing.</p></div></div>';}catch(_){}},ms);})();</script>`
+      : '';
   const scrollbarStyle = `<style>*{scrollbar-width:thin;scrollbar-color:rgba(148,163,184,0.28) transparent}*::-webkit-scrollbar{width:5px;height:5px}*::-webkit-scrollbar-button{display:none;width:0;height:0}*::-webkit-scrollbar-track{background:transparent}*::-webkit-scrollbar-thumb{background:rgba(148,163,184,0.25);border-radius:9999px}*::-webkit-scrollbar-thumb:hover{background:rgba(148,163,184,0.48)}</style>`;
   const shim =
-    `${scrollbarStyle}<script>(function(){try{void window.localStorage}catch(_){var m={};var s={getItem:function(k){return Object.prototype.hasOwnProperty.call(m,k)?m[k]:null},setItem:function(k,v){m[k]=String(v)},removeItem:function(k){delete m[k]},clear:function(){m={}}};try{Object.defineProperty(window,'localStorage',{value:s});Object.defineProperty(window,'sessionStorage',{value:s})}catch(__){}}var NativeAC=window.AudioContext||window.webkitAudioContext;if(NativeAC){var ctxs=[];var WrappedAC=function(){var inst=arguments.length?new NativeAC(arguments[0]):new NativeAC();ctxs.push(inst);return inst;};WrappedAC.prototype=NativeAC.prototype;try{window.AudioContext=WrappedAC;window.webkitAudioContext=WrappedAC;}catch(__){}var unlockAudio=function(){for(var i=0;i<ctxs.length;i++){try{if(ctxs[i]&&ctxs[i].state==='suspended')ctxs[i].resume();}catch(__){}}};window.addEventListener('pointerdown',unlockAudio,{capture:true,passive:true});window.addEventListener('keydown',unlockAudio,{capture:true,passive:true});}if(window.parent&&window.parent!==window){var fakeSynth={speaking:false,pending:false,paused:false,getVoices:function(){return[]},cancel:function(){this.speaking=false;window.parent.postMessage({type:'companion:tts',action:'cancel'},'*')},pause:function(){this.paused=true;window.parent.postMessage({type:'companion:tts',action:'cancel'},'*')},resume:function(){this.paused=false},speak:function(u){var t=typeof u==='string'?u:(u&&u.text?String(u.text):'');if(!t.trim())return;this.speaking=true;window.parent.postMessage({type:'companion:tts',action:'speak',text:t,lang:u&&u.lang?String(u.lang):'',rate:u&&typeof u.rate==='number'?u.rate:1},'*');if(u&&typeof u.onend==='function'){setTimeout(function(){fakeSynth.speaking=false;try{u.onend()}catch(_){}},Math.min(4000,Math.max(800,t.length*65)))}}};try{Object.defineProperty(window,'speechSynthesis',{value:fakeSynth,configurable:true})}catch(__){}if(typeof window.SpeechSynthesisUtterance==='undefined'){window.SpeechSynthesisUtterance=function(t){this.text=t||'';this.lang='';this.rate=1;this.pitch=1;this.volume=1}}}window.addEventListener('error',function(e){if(!document.body||document.body.innerText.trim())return;var d=document.createElement('div');d.style.cssText='font-family:system-ui,sans-serif;padding:16px;color:#b91c1c;background:#fef2f2;border:1px solid #fecaca;border-radius:8px;margin:16px;font-size:13px;';d.textContent='Interactive module error: '+(e.message||'Script failed to initialize.');document.body.appendChild(d);});})();</script>`;
+    `${scrollbarStyle}${previewLockScript}<script>(function(){try{void window.localStorage}catch(_){var m={};var s={getItem:function(k){return Object.prototype.hasOwnProperty.call(m,k)?m[k]:null},setItem:function(k,v){m[k]=String(v)},removeItem:function(k){delete m[k]},clear:function(){m={}}};try{Object.defineProperty(window,'localStorage',{value:s});Object.defineProperty(window,'sessionStorage',{value:s})}catch(__){}}var NativeAC=window.AudioContext||window.webkitAudioContext;if(NativeAC){var ctxs=[];var WrappedAC=function(){var inst=arguments.length?new NativeAC(arguments[0]):new NativeAC();ctxs.push(inst);return inst;};WrappedAC.prototype=NativeAC.prototype;try{window.AudioContext=WrappedAC;window.webkitAudioContext=WrappedAC;}catch(__){}var unlockAudio=function(){for(var i=0;i<ctxs.length;i++){try{if(ctxs[i]&&ctxs[i].state==='suspended')ctxs[i].resume();}catch(__){}}};window.addEventListener('pointerdown',unlockAudio,{capture:true,passive:true});window.addEventListener('keydown',unlockAudio,{capture:true,passive:true});}if(window.parent&&window.parent!==window){var fakeSynth={speaking:false,pending:false,paused:false,getVoices:function(){return[]},cancel:function(){this.speaking=false;window.parent.postMessage({type:'companion:tts',action:'cancel'},'*')},pause:function(){this.paused=true;window.parent.postMessage({type:'companion:tts',action:'cancel'},'*')},resume:function(){this.paused=false},speak:function(u){var t=typeof u==='string'?u:(u&&u.text?String(u.text):'');if(!t.trim())return;this.speaking=true;window.parent.postMessage({type:'companion:tts',action:'speak',text:t,lang:u&&u.lang?String(u.lang):'',rate:u&&typeof u.rate==='number'?u.rate:1},'*');if(u&&typeof u.onend==='function'){setTimeout(function(){fakeSynth.speaking=false;try{u.onend()}catch(_){}},Math.min(4000,Math.max(800,t.length*65)))}}};try{Object.defineProperty(window,'speechSynthesis',{value:fakeSynth,configurable:true})}catch(__){}if(typeof window.SpeechSynthesisUtterance==='undefined'){window.SpeechSynthesisUtterance=function(t){this.text=t||'';this.lang='';this.rate=1;this.pitch=1;this.volume=1}}}window.addEventListener('error',function(e){if(!document.body||document.body.innerText.trim())return;var d=document.createElement('div');d.style.cssText='font-family:system-ui,sans-serif;padding:16px;color:#b91c1c;background:#fef2f2;border:1px solid #fecaca;border-radius:8px;margin:16px;font-size:13px;';d.textContent='Interactive module error: '+(e.message||'Script failed to initialize.');document.body.appendChild(d);});})();</script>`;
   if (/<head[^>]*>/i.test(rawHtml)) {
     return rawHtml.replace(/<head([^>]*)>/i, `<head$1>${shim}`);
   }

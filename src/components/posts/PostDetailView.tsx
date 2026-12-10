@@ -1,9 +1,14 @@
+/**
+ * @file src/components/posts/PostDetailView.tsx
+ * Reader & product detail surface for articles, lessons, and interactive games.
+ * Handles hero playback, 20-second free glimpse launching, audio narration,
+ * protected downloads, gallery lightbox, and PayPal paywall CTA.
+ * Modularization rule: keep every source file strictly <= 700 lines.
+ */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Bookmark,
-  ChevronLeft,
-  ChevronRight,
   Download,
   Edit3,
   ExternalLink,
@@ -16,13 +21,16 @@ import {
   Minimize2,
   Play,
   Share2,
+  Timer,
   Trash2,
-  X,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.tsx';
 import { useNotifications } from '../../context/NotificationContext.tsx';
 import { api } from '../../services/api.ts';
-import { isTauriRuntime, openExternalLink, resolveApiBaseUrl } from '../../services/desktop.ts';
+import {
+  resolveApiBaseUrl,
+  saveFileWithDialog,
+} from '../../services/desktop.ts';
 import type { Post, ProductAssetSummary } from '../../types/index.ts';
 import { estimateReadingTime, formatCount, formatPrice, timeAgo } from '../../utils/format.ts';
 import { isProductLocked, productTypeMeta } from '../../utils/products.ts';
@@ -31,6 +39,8 @@ import { ConfirmModal } from '../ui/ConfirmModal.tsx';
 import { CoverMedia } from '../ui/CoverMedia.tsx';
 import { MarkdownContent } from '../ui/MarkdownContent.tsx';
 import { AudioReaderBar } from './AudioReaderBar.tsx';
+import { FreeGlimpseModal } from './FreeGlimpseModal.tsx';
+import { ImageLightboxModal } from './ImageLightboxModal.tsx';
 import { InteractiveProductPlayer } from './InteractiveProductPlayer.tsx';
 import { YouTubeEmbed } from './YouTubeEmbed.tsx';
 
@@ -85,10 +95,17 @@ export function PostDetailView({
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [downloadsMenuOpen, setDownloadsMenuOpen] = useState(false);
   const downloadsMenuRef = useRef<HTMLDivElement | null>(null);
+  const [glimpseOpen, setGlimpseOpen] = useState(false);
+
+  const freePreviewSeconds =
+    typeof post.metadata?.freePreviewSeconds === 'number'
+      ? Math.max(0, Math.min(60, Math.round(post.metadata.freePreviewSeconds)))
+      : 20;
 
   useEffect(() => {
     setDownloadableAssets([]);
     setDownloadsMenuOpen(false);
+    setGlimpseOpen(false);
   }, [post.id]);
 
   useEffect(() => {
@@ -115,36 +132,42 @@ export function PostDetailView({
       try {
         const access = await api.getPostAssetAccess(post.id, asset.id);
         const targetDownloadUrl = toAbsoluteDownloadUrl(access.url);
+        let blob: Blob | null = null;
+        let suggestedName = asset.label.replace(/[^a-zA-Z0-9._ -]/g, '_').trim() || 'download';
+
         if (targetDownloadUrl) {
-          if (isTauriRuntime()) {
-            await openExternalLink(targetDownloadUrl);
-          } else {
-            const anchor = document.createElement('a');
-            anchor.href = targetDownloadUrl;
-            anchor.download = asset.label;
-            anchor.rel = 'noopener noreferrer';
-            anchor.target = '_blank';
-            document.body.appendChild(anchor);
-            anchor.click();
-            anchor.remove();
+          const res = await fetch(targetDownloadUrl);
+          if (!res.ok) throw new Error(`Download failed (${res.status}).`);
+          blob = await res.blob();
+          if (asset.assetKind === 'download_zip' && !/\.zip$/i.test(suggestedName)) {
+            suggestedName = `${suggestedName}.zip`;
           }
-          setDownloadsMenuOpen(false);
         } else if (access.html) {
-          const blob = new Blob([access.html], { type: 'text/html;charset=utf-8' });
-          const blobUrl = URL.createObjectURL(blob);
-          const anchor = document.createElement('a');
-          anchor.href = blobUrl;
-          anchor.download = `${asset.label.replace(/[^a-zA-Z0-9._-]/g, '_')}.html`;
-          document.body.appendChild(anchor);
-          anchor.click();
-          anchor.remove();
-          setTimeout(() => URL.revokeObjectURL(blobUrl), 2000);
+          blob = new Blob([access.html], { type: 'text/html;charset=utf-8' });
+          if (!/\.html?$/i.test(suggestedName)) {
+            suggestedName = `${suggestedName}.html`;
+          }
+        }
+
+        if (!blob) {
+          throw new Error('Downloadable file content is unavailable.');
+        }
+
+        const saved = await saveFileWithDialog(blob, suggestedName, asset.mimeType);
+        if (saved.saved) {
           setDownloadsMenuOpen(false);
+          notify(
+            'File saved',
+            saved.path
+              ? `Saved to ${saved.path}`
+              : `Saved "${suggestedName}" successfully.`,
+            'success'
+          );
         }
       } catch (err) {
         notify(
           'Download failed',
-          err instanceof Error ? err.message : 'Unable to fetch signed download link.',
+          err instanceof Error ? err.message : 'Unable to save file.',
           'error'
         );
       } finally {
@@ -320,15 +343,38 @@ export function PostDetailView({
             </div>
             {heroTopControls}
             {isInteractivePost && isLocked && (
-              <button
-                type="button"
-                onClick={() => onOpenPayPal(post)}
-                aria-label={`Unlock and play ${post.title}`}
-                title={`Unlock for ${formatPrice(post.price)}`}
-                className="absolute top-1/2 left-1/2 z-10 inline-flex h-14 w-14 -translate-x-1/2 -translate-y-1/2 cursor-pointer items-center justify-center rounded-full bg-black/65 text-white backdrop-blur-sm transition-transform duration-200 hover:scale-105 hover:bg-black/80 active:scale-95"
-              >
-                <Play className="ml-0.5 h-6 w-6 fill-current" />
-              </button>
+              <div className="absolute top-1/2 left-1/2 z-10 flex -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-2.5">
+                {freePreviewSeconds > 0 ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setGlimpseOpen(true)}
+                      className="inline-flex h-12 cursor-pointer items-center gap-2 rounded-full bg-black/75 px-5 text-xs font-semibold text-white shadow-lg backdrop-blur-md transition-transform duration-200 hover:scale-105 hover:bg-black/90 active:scale-95"
+                    >
+                      <Play className="h-4 w-4 fill-current" />
+                      <span>Free {freePreviewSeconds}s Glimpse</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onOpenPayPal(post)}
+                      className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full bg-white/15 px-3.5 text-[11px] font-semibold text-white backdrop-blur-md transition-colors hover:bg-white/25"
+                    >
+                      <Lock className="h-3 w-3" />
+                      <span>Unlock Full · {formatPrice(post.price)}</span>
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => onOpenPayPal(post)}
+                    aria-label={`Unlock and play ${post.title}`}
+                    title={`Unlock for ${formatPrice(post.price)}`}
+                    className="inline-flex h-14 w-14 cursor-pointer items-center justify-center rounded-full bg-black/65 text-white backdrop-blur-sm transition-transform duration-200 hover:scale-105 hover:bg-black/80 active:scale-95"
+                  >
+                    <Play className="ml-0.5 h-6 w-6 fill-current" />
+                  </button>
+                )}
+              </div>
             )}
           </div>
         </header>
@@ -426,6 +472,19 @@ export function PostDetailView({
           >
             <Share2 className="h-4 w-4" />
           </button>
+
+          {!isLocked && isInteractivePost && post.price > 0 && freePreviewSeconds > 0 && (
+            <button
+              type="button"
+              onClick={() => setGlimpseOpen(true)}
+              title={`Preview the ${freePreviewSeconds}s free buyer glimpse`}
+              className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-[5px] px-2 text-xs font-semibold transition-colors hover:bg-[var(--bg-muted)]"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              <Timer className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">{freePreviewSeconds}s Glimpse</span>
+            </button>
+          )}
 
           {!isLocked && downloadableAssets.length > 0 && (
             <div ref={downloadsMenuRef} className="relative">
@@ -587,6 +646,16 @@ export function PostDetailView({
               </p>
 
               <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                {isInteractivePost && freePreviewSeconds > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setGlimpseOpen(true)}
+                    className="bento-btn-soft h-11 cursor-pointer px-5 text-sm"
+                  >
+                    <Play className="h-4 w-4 fill-current" />
+                    <span>Try Free {freePreviewSeconds}s Glimpse</span>
+                  </button>
+                )}
                 {post.metadata?.demoUrl && (
                   <a
                     href={post.metadata.demoUrl}
@@ -618,61 +687,21 @@ export function PostDetailView({
         )}
       </div>
 
-      {lightboxIndex !== null && previewImages[lightboxIndex] && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label={`${post.title} full preview`}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4 backdrop-blur-xs"
-          onClick={() => setLightboxIndex(null)}
-        >
-          <button
-            type="button"
-            aria-label="Close preview"
-            onClick={() => setLightboxIndex(null)}
-            className="fixed top-12 right-5 inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-full bg-white/15 text-white transition-colors hover:bg-white/25"
-          >
-            <X className="h-5 w-5" />
-          </button>
+      <ImageLightboxModal
+        title={post.title}
+        images={previewImages}
+        activeIndex={lightboxIndex}
+        onClose={() => setLightboxIndex(null)}
+        onSelectIndex={setLightboxIndex}
+      />
 
-          {previewImages.length > 1 && (
-            <>
-              <button
-                type="button"
-                aria-label="Previous screenshot"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setLightboxIndex((i) =>
-                    i === null ? null : (i - 1 + previewImages.length) % previewImages.length
-                  );
-                }}
-                className="fixed left-4 inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-full bg-white/15 text-white transition-colors hover:bg-white/25"
-              >
-                <ChevronLeft className="h-5 w-5" />
-              </button>
-              <button
-                type="button"
-                aria-label="Next screenshot"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setLightboxIndex((i) => (i === null ? null : (i + 1) % previewImages.length));
-                }}
-                className="fixed right-4 inline-flex h-10 w-10 cursor-pointer items-center justify-center rounded-full bg-white/15 text-white transition-colors hover:bg-white/25"
-              >
-                <ChevronRight className="h-5 w-5" />
-              </button>
-            </>
-          )}
-
-          <img
-            src={previewImages[lightboxIndex]}
-            alt={`${post.title} preview ${lightboxIndex + 1}`}
-            referrerPolicy="no-referrer"
-            onClick={(e) => e.stopPropagation()}
-            className="max-h-[85vh] max-w-[90vw] rounded-xl border border-white/15 object-contain shadow-2xl"
-          />
-        </div>
-      )}
+      <FreeGlimpseModal
+        open={glimpseOpen}
+        post={post}
+        previewSeconds={freePreviewSeconds}
+        onClose={() => setGlimpseOpen(false)}
+        onUnlock={onOpenPayPal}
+      />
 
       <ConfirmModal
         open={confirmDeleteOpen}

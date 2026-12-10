@@ -97,20 +97,32 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
   }
 
   const method = (options.method || 'GET').toUpperCase();
-  const canRetry = method === 'GET' && !options.signal;
-  const maxAttempts = canRetry ? GET_RETRY_DELAYS_MS.length + 1 : 1;
+  const isGet = method === 'GET';
+  const canRetry = !options.signal && (isGet || method === 'POST');
+  const retryDelays = isGet ? GET_RETRY_DELAYS_MS : [900, 1800];
+  const maxAttempts = canRetry ? retryDelays.length + 1 : 1;
 
   const baseUrl = resolveApiBaseUrl();
-  const targetUrl = url.startsWith('http') ? url : `${baseUrl}${url}`;
+  const primaryUrl = url.startsWith('http') ? url : `${baseUrl}${url}`;
 
   let res: Response | null = null;
   let lastNetworkError: unknown = null;
 
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    // On localhost IPv6/IPv4 mismatch (Windows/macOS/Linux), try 127.0.0.1 on retry.
+    const targetUrl =
+      attempt > 0 && primaryUrl.startsWith('http://localhost:')
+        ? primaryUrl.replace('http://localhost:', 'http://127.0.0.1:')
+        : primaryUrl;
     try {
       const candidate = await fetch(targetUrl, { ...options, headers });
-      if (canRetry && (candidate.status === 502 || candidate.status === 503 || candidate.status === 504) && attempt < maxAttempts - 1) {
-        await sleep(GET_RETRY_DELAYS_MS[attempt]);
+      if (
+        isGet &&
+        canRetry &&
+        (candidate.status === 502 || candidate.status === 503 || candidate.status === 504) &&
+        attempt < maxAttempts - 1
+      ) {
+        await sleep(retryDelays[attempt]);
         continue;
       }
       res = candidate;
@@ -118,7 +130,7 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
     } catch (err) {
       lastNetworkError = err;
       if (attempt < maxAttempts - 1) {
-        await sleep(GET_RETRY_DELAYS_MS[attempt]);
+        await sleep(retryDelays[attempt]);
         continue;
       }
     }
@@ -285,6 +297,15 @@ export const api = {
     );
   },
 
+  getPostPreviewGlimpse(postId: string): Promise<{
+    assetId: string;
+    label: string;
+    previewSeconds: number;
+    renderUrl: string;
+  }> {
+    return request(`/api/post/${encodeURIComponent(postId)}/preview-glimpse`);
+  },
+
   createPostAsset(
     postId: string,
     payload: {
@@ -392,11 +413,160 @@ export const api = {
   aiGenerateDraft(payload: {
     prompt: string;
     tone: string;
-  }): Promise<{ title: string; content: string; category: string; tags: string[] }> {
+    currentTitle?: string;
+    currentContent?: string;
+    codeSummary?: string;
+  }): Promise<{
+    title: string;
+    content: string;
+    category: string;
+    tags: string[];
+    tools?: string[];
+  }> {
     return request('/api/ai/generate', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
+  },
+
+  aiGenerateCode(payload: {
+    prompt: string;
+    productType?: ProductType;
+    activeFile?: 'html' | 'css' | 'js';
+    currentFiles?: { html: string; css: string; js: string };
+    runtimeErrors?: string[];
+    history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+    postContext?: { title: string; content: string };
+  }): Promise<{
+    html: string;
+    css: string;
+    js: string;
+    summary: string;
+    title?: string;
+    changed?: boolean;
+    toolLog?: Array<{ tool: string; file: string; ok: boolean; detail: string }>;
+  }> {
+    return request('/api/ai/generate-code', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async aiStreamCode(
+    payload: {
+      prompt: string;
+      productType?: ProductType;
+      activeFile?: 'html' | 'css' | 'js';
+      currentFiles?: { html: string; css: string; js: string };
+      runtimeErrors?: string[];
+      history?: Array<{ role: 'user' | 'assistant'; content: string }>;
+      postContext?: { title: string; content: string };
+    },
+    onEvent: (event: {
+      type:
+        | 'status'
+        | 'reasoning_delta'
+        | 'text_delta'
+        | 'tool_start'
+        | 'file_update'
+        | 'tool_done'
+        | 'done'
+        | 'error';
+      label?: string;
+      delta?: string;
+      tool?: string;
+      file?: 'html' | 'css' | 'js';
+      content?: string;
+      detail?: string;
+      ok?: boolean;
+      message?: string;
+      result?: {
+        html: string;
+        css: string;
+        js: string;
+        summary: string;
+        title?: string;
+        changed: boolean;
+        toolLog: Array<{ tool: string; file: string; ok: boolean; detail: string }>;
+      };
+    }) => void,
+    signal?: AbortSignal
+  ): Promise<{
+    html: string;
+    css: string;
+    js: string;
+    summary: string;
+    title?: string;
+    changed: boolean;
+    toolLog: Array<{ tool: string; file: string; ok: boolean; detail: string }>;
+  }> {
+    const base = resolveApiBaseUrl();
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (memoryToken) headers.Authorization = `Bearer ${memoryToken}`;
+
+    const res = await fetch(`${base}/api/ai/generate-code/stream`, {
+      method: 'POST',
+      headers,
+      credentials: 'include',
+      body: JSON.stringify(payload),
+      signal,
+    });
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try {
+        const body = (await res.json()) as { error?: string };
+        if (body?.error) msg = body.error;
+      } catch {
+        // ignore
+      }
+      throw new Error(msg);
+    }
+    if (!res.body) {
+      throw new Error('Streaming response body unavailable.');
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let finalResult:
+      | {
+          html: string;
+          css: string;
+          js: string;
+          summary: string;
+          title?: string;
+          changed: boolean;
+          toolLog: Array<{ tool: string; file: string; ok: boolean; detail: string }>;
+        }
+      | undefined;
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const chunks = buffer.split('\n\n');
+      buffer = chunks.pop() || '';
+      for (const chunk of chunks) {
+        for (const line of chunk.split('\n')) {
+          if (!line.startsWith('data: ')) continue;
+          const rawJson = line.slice(6).trim();
+          if (!rawJson) continue;
+          const parsed = JSON.parse(rawJson) as Parameters<typeof onEvent>[0];
+          onEvent(parsed);
+          if (parsed.type === 'error') {
+            throw new Error(parsed.message || 'AI stream error.');
+          }
+          if (parsed.type === 'done' && parsed.result) {
+            finalResult = parsed.result;
+          }
+        }
+      }
+    }
+
+    if (!finalResult) {
+      throw new Error('Agent stream ended before completion.');
+    }
+    return finalResult;
   },
 
   // Admin

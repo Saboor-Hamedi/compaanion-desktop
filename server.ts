@@ -235,6 +235,9 @@ async function startServer() {
   });
 
   const httpServer = app.listen(PORT, '0.0.0.0', async () => {
+    // Allow up to 2 minutes for AI Edge Function calls without dropping the socket.
+    httpServer.requestTimeout = 120_000;
+    httpServer.headersTimeout = 125_000;
     console.log(`Companion server listening on http://localhost:${PORT}`);
     console.log(
       isSupabaseConfigured()

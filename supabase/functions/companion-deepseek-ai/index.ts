@@ -2,6 +2,7 @@
 //
 // Deno runtime. Handles Companion's AI workloads with DeepSeek:
 //   { action: "chat",     message, mode, history, systemPrompt, prompt, context }
+//   { action: "code",     prompt, history, systemPrompt, temperature, maxTokens }
 //   { action: "generate", prompt, tone, systemPrompt }
 //
 // The server (server/services/ai.ts) sends turn-by-turn prompts and a
@@ -25,13 +26,14 @@ const CORS_HEADERS: Record<string, string> = {
 type ChatMessage = { role: 'system' | 'user' | 'assistant'; content: string };
 
 interface ChatPayload {
-  action?: 'chat';
+  action?: 'chat' | 'code';
   message?: string;
   mode?: string;
   history?: Array<{ role: 'user' | 'assistant'; content: string }>;
   systemPrompt?: string;
   prompt?: string;
   maxTokens?: number;
+  temperature?: number;
   context?: { posts?: Array<{ id: string; title: string; category: string; url: string; snippet?: string }> };
 }
 
@@ -59,6 +61,15 @@ async function callDeepSeek(
     throw new Error('DEEPSEEK_API_KEY is not configured for this Edge Function.');
   }
   const model = Deno.env.get('DEEPSEEK_MODEL') || DEFAULT_MODEL;
+  // Respect DEEPSEEK_MAX_TOKENS env override; otherwise allow up to 32768 for
+  // reasoner/flash/v4 models and 8192 for legacy deepseek-chat.
+  const envCap = Number(Deno.env.get('DEEPSEEK_MAX_TOKENS'));
+  const modelMaxCap =
+    Number.isFinite(envCap) && envCap > 0
+      ? envCap
+      : model.includes('reasoner') || model.includes('flash') || model.includes('v4')
+      ? 32768
+      : 8192;
 
   const res = await fetch(DEEPSEEK_URL, {
     method: 'POST',
@@ -71,9 +82,8 @@ async function callDeepSeek(
       messages,
       temperature,
       stream: false,
-      // Client-side budget caps keep per-turn spend predictable.
       ...(Number.isFinite(maxTokens) && Number(maxTokens) > 0
-        ? { max_tokens: Math.min(Number(maxTokens), 2000) }
+        ? { max_tokens: Math.min(Number(maxTokens), modelMaxCap) }
         : {}),
       response_format: { type: 'json_object' },
     }),
@@ -127,7 +137,11 @@ async function handleChat(payload: ChatPayload): Promise<Response> {
 
   messages.push({ role: 'user', content: payload.prompt || message });
 
-  const raw = await callDeepSeek(messages, 0.3, payload.maxTokens);
+  const temp =
+    typeof payload.temperature === 'number' && Number.isFinite(payload.temperature)
+      ? Math.max(0, Math.min(1.2, payload.temperature))
+      : 0.3;
+  const raw = await callDeepSeek(messages, temp, payload.maxTokens);
   const parsed = parseJsonAnswer(raw);
 
   if (parsed && typeof parsed.answer === 'string') {
@@ -184,6 +198,9 @@ Deno.serve(async (req: Request) => {
     const action = payload?.action || (payload?.prompt ? 'generate' : 'chat');
     if (action === 'generate') {
       return await handleGenerate(payload as GeneratePayload);
+    }
+    if (action === 'code') {
+      return await handleChat(payload as ChatPayload);
     }
     return await handleChat(payload as ChatPayload);
   } catch (err) {

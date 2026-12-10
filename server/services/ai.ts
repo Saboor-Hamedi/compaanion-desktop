@@ -1,3 +1,9 @@
+/**
+ * @file server/services/ai.ts
+ * DeepSeek Edge Function client for Companion AI: retrieval planning, Tutor
+ * chat, editorial draft writing, and interactive HTML/CSS/JS code generation.
+ * Modularization rule: keep every source file strictly <= 700 lines.
+ */
 import {
   getCompanionAiEdgeFunctionName,
   isSupabaseConfigured,
@@ -5,6 +11,13 @@ import {
 } from '../config/env.ts';
 import { invokeSupabaseEdgeFunction } from '../db/supabase.ts';
 import type { AIMode } from '../../src/types/index.ts';
+export {
+  runCodeStudioAgent as generateInteractiveCode,
+  streamCodeStudioAgent,
+  type CodeAgentRequest,
+  type CodeAgentResult,
+  type CodeAgentStreamEvent,
+} from './codeAgent.ts';
 
 /**
  * Companion AI is powered exclusively by the user's DeepSeek Supabase Edge
@@ -345,9 +358,37 @@ export async function runAiTutorChat(params: {
 export async function generateArticleDraft(params: {
   prompt: string;
   tone: string;
-}): Promise<{ title: string; content: string; category: string; tags: string[] }> {
+  currentTitle?: string;
+  currentContent?: string;
+  codeSummary?: string;
+}): Promise<{
+  title: string;
+  content: string;
+  category: string;
+  tags: string[];
+  tools: string[];
+}> {
+  // Fast deterministic `clear` tool when the user explicitly asks to clear the post.
+  if (/^\s*(clear|reset|empty|wipe)(\s+(the\s+)?(post|draft|editor|all|everything))?\s*$/i.test(params.prompt)) {
+    return {
+      title: '',
+      content: '',
+      category: 'Study Notes',
+      tags: [],
+      tools: ['clear post title & body'],
+    };
+  }
+
   ensureDeepSeekConfigured();
   const fnName = getCompanionAiEdgeFunctionName();
+
+  const hasDraft = Boolean(params.currentTitle?.trim() || params.currentContent?.trim());
+  const codeBlock = params.codeSummary?.trim()
+    ? `\n\nATTACHED CODE STUDIO PROJECT (for context):\n${params.codeSummary.slice(0, 1600)}`
+    : '';
+  const fullPrompt = hasDraft
+    ? `CURRENT DRAFT TITLE: ${params.currentTitle || '(untitled)'}\nCURRENT DRAFT BODY:\n${(params.currentContent || '').slice(0, 8000)}${codeBlock}\n\nEDIT REQUEST: ${params.prompt}\n\nRead the current draft carefully and apply the requested edits while preserving the author's voice.`
+    : `${params.prompt}${codeBlock}`;
 
   const data = await callDeepSeekAgent<{
     title?: string;
@@ -356,10 +397,10 @@ export async function generateArticleDraft(params: {
     tags?: string[];
   }>(fnName, {
     action: 'generate',
-    prompt: params.prompt,
+    prompt: fullPrompt,
     tone: params.tone,
     systemPrompt:
-      'You are an editorial writer for Companion. Return structured JSON with a crisp human headline ("title"), rich Markdown body ("content" with 2-3 subheadings, clear paragraphs, a blockquote or bullet list, and 2-3 relevant hashtags at the end), a "category" strictly from ["Study Notes", "Discussion", "Question", "Resources", "Tips"], and 3 hashtag "tags". Write in the same language as the prompt. Return ONLY valid JSON.',
+      'You are an expert editorial agent for Companion with read, write, update, and clear awareness. Return structured JSON with a crisp headline ("title"), rich Markdown body ("content" with clear subheadings, clean paragraphs, and 2-3 relevant hashtags at the end), a "category" strictly from ["Study Notes", "Discussion", "Question", "Resources", "Tips"], and 3 hashtag "tags". If a CURRENT DRAFT or CODE STUDIO PROJECT is provided, use that full context accurately. Write in the same language as the prompt. Return ONLY valid JSON.',
   });
 
   if (!data.title || !data.content) {
@@ -370,11 +411,18 @@ export async function generateArticleDraft(params: {
   const category =
     data.category && validCategories.includes(data.category) ? data.category : 'Study Notes';
 
+  const tools = [
+    ...(hasDraft ? ['read current draft'] : []),
+    ...(params.codeSummary?.trim() ? ['read Code Studio context'] : []),
+    hasDraft ? 'update post draft' : 'write new post draft',
+  ];
+
   return {
     title: String(data.title).replace(/^["']|["']$/g, '').trim(),
     content: String(data.content).trim(),
     category,
     tags: Array.isArray(data.tags) ? data.tags.slice(0, 5).map(String) : ['#Companion'],
+    tools,
   };
 }
 
